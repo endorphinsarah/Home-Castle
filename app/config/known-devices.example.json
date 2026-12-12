@@ -1,0 +1,4 @@
+{
+  "_comment": "Copy to known-devices.json (same folder) and fill in from feedback.md. Keys are lowercase MACs. Used only to label devices in inventory.json.",
+  "aa:bb:cc:dd:ee:ff": "Living room TV"
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "backend": "llamacpp",
+  "llama_cpp": {
+    "binary": null,
+    "model_dir": null,
+    "ctx": 8192,
+    "ngl": 99,
+    "cpu_moe": "auto",
+    "extra_args": []
+  },
+  "ollama": {
+    "base_url": "http://127.0.0.1:11434",
+    "model": "hf.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF:IQ4_NL",
+    "num_ctx": 8192
+  },
+  "scan": {
+    "min_prefix_length": 22,
+    "max_prefix_length": 30,
+    "timing": "T3",
+    "allowed_timings": [
+      "T0",
+      "T1",
+      "T2",
+      "T3"
+    ],
+    "max_rate_pps": 100,
+    "max_retries": 1,
+    "top_ports": 100,
+    "nmap_path": null
+  },
+  "auto_summarize": true,
+  "max_devices_in_prompt": 80,
+  "smoke_test": true,
+  "idle_unload_minutes": 15,
+  "reminder": {
+    "every_days": 30,
+    "time": "19:00",
+    "note": "OFF by default. Only created after you approve the Task Scheduler card."
+  }
+}
