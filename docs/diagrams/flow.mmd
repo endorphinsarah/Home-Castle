@@ -1,0 +1,57 @@
+flowchart TD
+  classDef gate fill:#fff3cd,stroke:#b8860b,stroke-width:2px,color:#000
+  classDef stage fill:#e3f2fd,stroke:#1565c0,color:#000
+  classDef setup fill:#e8f5e9,stroke:#2e7d32,color:#000
+  classDef stop fill:#fde2e2,stroke:#b71c1c,color:#000
+
+  subgraph INSTALL["INSTALL (one click, local only)"]
+    A1["Run installer script<br/>PowerShell on Windows 11, shell on Linux"]:::setup
+    A2["Download pinned llama.cpp and model<br/>verify SHA-256 and signatures"]:::setup
+    A3["Detect hardware<br/>CPU, RAM, GPU, VRAM, disk"]:::setup
+    A4{"Model fits?"}
+    A5["Select model and quant<br/>write models.json"]:::setup
+    A6["Start llama-server<br/>127.0.0.1 only, no telemetry"]:::setup
+    A7["Install agent runtime<br/>ARTEX or fallback runner<br/>read-only tools, local logs"]:::setup
+    G0{{"GATE 0: approve install plan<br/>and isolation choice"}}:::gate
+  end
+
+  A1 --> G0
+  G0 -- approved --> A2
+  G0 -- declined --> X0(["Stop, nothing installed"]):::stop
+  A2 --> A3 --> A4
+  A4 -- yes --> A5
+  A4 -- "no, too small" --> A4b["Pick smaller model<br/>or CPU-only small model"]:::setup
+  A4b --> A5
+  A5 --> A6 --> A7
+
+  subgraph PATH["GUIDED HARDENING PATH"]
+    S1["Stage 1: Inventory<br/>read-only"]:::stage
+    G1{{"GATE 1: confirm scope<br/>and device list"}}:::gate
+    S2["Stage 2: High-priority exposures<br/>UPnP, WAN ports, default creds,<br/>WPS, remote admin, firmware"]:::stage
+    G2{{"GATE 2: approve each fix<br/>one change at a time"}}:::gate
+    S3["Stage 3: Segmentation plan<br/>IoT or guest VLAN or SSID"]:::stage
+    G3{{"GATE 3: approve network change<br/>with rollback plan"}}:::gate
+    S4["Stage 4: Config hardening<br/>DNS, Wi-Fi, admin, logging"]:::stage
+    G4{{"GATE 4: approve each setting"}}:::gate
+    S5["Stage 5: Verification<br/>re-run read-only checks"]:::stage
+    G5{{"GATE 5: accept results<br/>or roll back"}}:::gate
+    S6["Stage 6: Differential<br/>compare with previous baseline"]:::stage
+    G6{{"GATE 6: save as new baseline?"}}:::gate
+  end
+
+  A7 --> S1
+  S1 --> G1
+  G1 -- approved --> S2
+  G1 -- "scope wrong" --> S1
+  S2 --> G2
+  G2 -- "approved or skipped" --> S3
+  S3 --> G3
+  G3 -- "approved or skipped" --> S4
+  S4 --> G4
+  G4 -- "approved or skipped" --> S5
+  S5 --> G5
+  G5 -- "failed, roll back" --> S2
+  G5 -- accepted --> S6
+  S6 --> G6
+  G6 -- "saved, schedule next run" --> S1
+  G6 -- "not saved" --> DONE(["Done for now"]):::stop

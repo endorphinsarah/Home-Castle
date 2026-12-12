@@ -1,0 +1,43 @@
+flowchart TB
+  classDef bar fill:#e8f5e9,stroke:#2e7d32,color:#000
+  classDef chat fill:#e3f2fd,stroke:#1565c0,color:#000
+  classDef card fill:#fff8e1,stroke:#b8860b,color:#000
+  classDef gate fill:#fff3cd,stroke:#b8860b,stroke-width:3px,color:#000
+  classDef over fill:#f3e5f5,stroke:#6a1b9a,color:#000
+
+  subgraph WIN["Home Hardening window (v1 layout)"]
+    direction TB
+    SB["STATUS BAR<br/>model dot + Restart | nmap + Npcap or basic mode |<br/>Wi-Fi name, subnet, home check | VPN warning | Offline mode"]:::bar
+    NAV["Buttons: About | History | Audit log | Is everything working? | Settings"]:::bar
+    ST["STAGE TRACKER<br/>1 Inventory (current) -> 2 Exposures, 3 Segmentation,<br/>4 Config, 5 Verification (locked) -> 6 Differential"]:::bar
+    subgraph BODY["Chat on the left, cards on the right (a card hides when it has nothing to show)"]
+      direction LR
+      subgraph LEFT["LEFT: chat"]
+        direction TB
+        CHAT["Conversation<br/>(model text shown as plain text only)"]:::chat
+        CHIPS["Suggestion chips<br/>starter chips when empty, else next-step chips<br/>built by code, never by the model"]:::chat
+        COMP["Message box + Send + Next step"]:::chat
+        CHAT --> CHIPS --> COMP
+      end
+      subgraph RIGHT["Cards: setup, approvals, progress"]
+        direction TB
+        C1["First-run card: what it does and never does"]:::card
+        C2["Error card: plain title, next step, Copy details"]:::card
+        C3["APPROVAL cards: plain sentence + exact command<br/>Approve / Decline (the only way anything runs)"]:::gate
+        C4["Progress card: estimate, bar, Cancel scan"]:::card
+        C5["Your network: subnet typed back, Save home network"]:::card
+        C1 --> C2 --> C3 --> C4 --> C5
+      end
+      subgraph RIGHT2["Cards: devices, findings, results"]
+        direction TB
+        C6["Do you recognise these devices? nickname + type"]:::card
+        C7["Things to look at: plain meaning, Explain more simply,<br/>Verify this fix (own approval card)"]:::card
+        C8["What changed since last time"]:::card
+        C9["Results: export report, masked report, zip"]:::card
+        C6 --> C7 --> C8 --> C9
+      end
+    end
+    OV["Overlays: About | Scan history | Audit log | Self-check | Settings<br/>(theme, text size, plain or technical, idle unload, re-scan reminder)"]:::over
+    SB --> NAV --> ST --> BODY
+    BODY -.-> OV
+  end

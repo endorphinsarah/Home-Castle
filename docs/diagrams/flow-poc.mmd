@@ -1,0 +1,59 @@
+flowchart TD
+  classDef gate fill:#fff3cd,stroke:#b8860b,stroke-width:2px,color:#000
+  classDef step fill:#e3f2fd,stroke:#1565c0,color:#000
+  classDef model fill:#ede7f6,stroke:#4527a0,color:#000
+  classDef stop fill:#fde2e2,stroke:#b71c1c,color:#000
+
+  L0(["Double-click HomeHardening.exe<br/>or: python main.py"]):::step
+  L1["App starts local server on 127.0.0.1<br/>random port + secret token"]:::step
+  L2["Start llama-server on 127.0.0.1<br/>random port + API key<br/>(or use Ollama)"]:::model
+  M{{"Chosen model file present<br/>and SHA-256 OK?"}}
+  D0{{"GATE: approve model download<br/>shows host, size, pinned SHA-256"}}:::gate
+  S1["Setup checks<br/>nmap, Npcap, WebView2, model"]:::step
+  N1["Detect adapter subnet"]:::step
+  N2{{"GATE: type the subnet back<br/>must be private RFC1918"}}:::gate
+  CH["Chat window<br/>model replies with text plus an action NAME only"]:::model
+  V["Code validates the action<br/>allowlist, stage order, subnet lock,<br/>builds the command itself"]:::step
+  REF["Refused: note shown, nothing runs"]:::stop
+  A1{{"GATE 1: approval card<br/>exact nmap -sn command, Approve or Decline"}}:::gate
+  R1["Run discovery<br/>optional UAC only if you tick the box"]:::step
+  A2{{"GATE 2 (optional): approval card<br/>top-100 TCP connect scan, targets listed"}}:::gate
+  R2["Run port scan"]:::step
+  INV["Write runs/timestamp/<br/>XML, inventory.json, diff vs previous run"]:::step
+  SUM["Local model writes summary.md"]:::model
+  FB["You fill feedback.md and zip the run"]:::step
+  X(["Close window: llama-server stopped"]):::stop
+
+  HW["Detect hardware<br/>GPU VRAM (nvidia-smi, else registry),<br/>RAM, free disk"]:::step
+  SEL["Pick from models_manifest.json<br/>largest file that fits free VRAM + 1.5 GiB,<br/>else partial offload with --cpu-moe"]:::step
+  SC{{"GATE: Model setup card<br/>shows pick, size, reason<br/>Accept or override"}}:::gate
+  G0{{"OPTIONAL: Free up GPU card<br/>you tick apps, graceful close first,<br/>Force only after 10 s plus warning"}}:::gate
+  DL["Resumable download<br/>disk check, SHA-256 verify"]:::step
+  SMK["Smoke test: model answers OK"]:::model
+  L0 --> L1 --> HW --> SEL --> SC
+  SC --> G0 --> M
+  M -- yes --> L2
+  M -- no --> D0
+  D0 -- approved --> DL --> L2
+  D0 -- declined --> S1
+  L2 --> SMK --> S1
+  S1 --> N1 --> N2
+  N2 -- mismatch --> N2
+  N2 -- matches --> HN{{"Home-network lock<br/>Wi-Fi name + router MAC + subnet<br/>VPN gives a warning"}}
+  HN -- "different network" --> HNR["Refused with a plain explanation<br/>replace needs the subnet typed again"]:::stop
+  HNR --> N2
+  HN -- "first time or same" --> CH
+  CH --> V
+  V -- refused --> REF --> CH
+  V -- ok --> A1
+  A1 -- Decline --> CH
+  A1 -- Approve --> R1 --> INV --> SUM --> CH
+  R1 -. "Cancel scan (not for UAC-elevated)" .-> CAN["Process stopped, nothing changed"]:::stop --> CH
+  INV --> FND["Findings from code rules<br/>plain meaning + technical fold<br/>nicknames, what changed"]:::step
+  FND --> EXS["Explain more simply<br/>(model rewrites text only)"]:::model
+  FND --> VF{{"GATE: Verify this fix<br/>approval card, one host, one port"}}:::gate
+  VF -- Approve --> VR["Re-check that single port"]:::step --> FND
+  CH --> A2
+  A2 -- Approve --> R2 --> INV
+  A2 -- Decline --> CH
+  SUM --> FB --> X
