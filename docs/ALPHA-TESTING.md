@@ -1,176 +1,143 @@
-# Try Home Castle (alpha)
+# Try Home Castle
 
-This is the first Windows build. It has not been opened on your PC yet. The goal is a chat window, a hardware check, and Stage 1 (find devices) with you clicking Approve before anything runs.
+**Your home is your castle. Let's build the walls.**
 
-You do not need to install Python. You do not need to download the AI model to try the whole path. Use **Practice offline** for that. A real model is optional and large.
+This is an early test on your own Windows PC. You double-click the app, a chat opens, and you walk through the first castle step: counting what is on your home Wi-Fi. Nothing looks around until you press **Approve**.
 
-```mermaid
-flowchart TD
-  classDef gate fill:#fff3cd,stroke:#b8860b,stroke-width:2px,color:#000
-  classDef step fill:#e3f2fd,stroke:#1565c0,color:#000
-  classDef stop fill:#fde2e2,stroke:#b71c1c,color:#000
+You do not need to install extra programs to try the path. Use **Practice offline**. That is a built-in stand-in for the helper, so you can click through the whole visit without downloading a large AI file.
 
-  A["1. Download the GitHub artifact<br/>and unzip until you see HomeCastle.exe"]:::step
-  B["2. Double-click HomeCastle.exe<br/>If Windows warns, More info, then Run anyway"]:::step
-  C{"Window opens?"}
-  D["Message tells you what is missing<br/>WebView2, or the window library"]:::stop
-  E["3. Read the welcome card and click Got it"]:::step
-  F["4. Model setup shows your GPU, VRAM, RAM,<br/>and a recommended model"]:::step
-  G{"Which mode?"}
-  H["Practice offline<br/>no download, built-in replies"]:::step
-  I["Accept the recommendation<br/>then Approve the download card<br/>only if llama-server is installed"]:::gate
-  J["5. Type your home subnet exactly<br/>and click Confirm subnet"]:::gate
-  K{"nmap installed?"}
-  L["Approve card shows the nmap ping command<br/>It only looks. It changes nothing."]:::gate
-  M["Approve card shows arp -a<br/>Address cache only. No packets sent."]:::gate
-  N["6. Devices, a plain summary in the chat,<br/>and a progress line for the six stages"]:::step
-  O["7. Export report<br/>Optional: masked report and zip"]:::step
-  P["8. Close the window<br/>Send back what you saw if something failed"]:::step
+## Your try-out, in order
 
-  A --> B --> C
-  C -- no --> D
-  C -- yes --> E --> F --> G
-  G -- "Practice offline" --> H --> J
-  G -- "Real model" --> I --> J
-  J --> K
-  K -- yes --> L --> N
-  K -- no --> M --> N
-  N --> O --> P
-```
-
-Yellow boxes are the moments the app waits for you. Nothing is scanned, downloaded, or scheduled before that click.
+1. 📦 Download the test folder and unzip it
+2. 🖱️ Double-click Home Castle
+3. 📖 Read the welcome card and click **Got it**
+4. 💻 Glance at the computer check (graphics card and memory)
+5. 🎭 Turn on practice mode, so nothing large is downloaded
+6. 🏡 Confirm this is your home Wi-Fi
+7. ✅ Press **Approve** to look for devices
+8. 📝 Save a report
+9. 💌 Tell us what you saw
 
 ## Before you start
 
-- Use the Windows 11 PC with the RTX 3070 Ti.
+- Use your Windows 11 home PC.
 - Be on your home Wi-Fi, not a phone hotspot, work network, or hotel.
-- If a VPN is on, turn it off for this test. The app will warn you, and a VPN hides home devices.
-- nmap is optional for this first pass. Without it you still get a short device list from the PC's address cache. For a real sweep, install nmap from [https://nmap.org/download.html](https://nmap.org/download.html) first. Say no if that installer offers to add Npcap and you do not want it yet. Home Castle does not install Npcap for you.
-- The zip does **not** contain the AI model or llama-server. Practice mode does not need them.
+- If a VPN is on, turn it off for this test. A VPN hides home devices, and the app will say so.
+- A free looking-around tool called nmap is optional. Without it you still get a short list of devices this PC already knows. Home Castle does not install nmap for you. If you want a fuller look later, install it from the official page: [nmap.org/download](https://nmap.org/download.html). If that installer offers an extra driver, you can say no for this test.
 
-## 1. Download the build
+## 1. Download the test folder
 
-1. Open the GitHub Actions run for this branch (the link is in the pull request).
-2. Open the **Windows alpha** workflow. Wait until it is green.
-3. Download the artifact named **HomeCastle-alpha-win64**.
-4. Unzip it. GitHub wraps artifacts, so you may unzip twice. Stop when you see a folder named `HomeCastle` and, inside it, `HomeCastle.exe`.
-5. Leave that folder where it is. Do not pull `HomeCastle.exe` out on its own. It needs the files next to it.
+1. On the pull request, open the green check named **Windows alpha**.
+2. Download **HomeCastle-alpha-win64**.
+3. Unzip it. You may need to unzip twice. Stop when you see a folder named `HomeCastle`, and inside it `HomeCastle.exe`.
+4. Leave that folder as it is. The program needs the files beside it.
 
-There may also be a `HomeCastle-Setup-0.1.0-alpha.exe`. Skip the installer for this test. Run the unzipped exe so a failed install does not get in the way.
+There may also be a setup program named `HomeCastle-Setup-0.1.0-alpha.exe`. Skip it for this test. Double-click the unzipped `HomeCastle.exe` instead.
 
-## 2. Start the app
+## 2. Open the window
 
 1. Double-click `HomeCastle.exe`.
-2. If Windows SmartScreen says it is unrecognized, click **More info**, then **Run anyway**. The build is not code-signed. That warning is expected. Do not turn off antivirus and do not add an exclusion. Write down the exact warning if you stop here.
-3. You should get a dark chat window titled **Home Castle**. On the left is the chat. On the right are cards. Across the top is a status line and six stages: **1 Inventory (now)**, then Exposures, Segmentation, Config hardening, and Verification marked locked. Differential stays locked until you have run Stage 1 twice.
-4. Under the stages, a line of text says how many stages are done, and a thin bar sits under that. There is no animated character in this build.
+2. Windows may say it does not recognize the app, because this test build is not signed. Click **More info**, then **Run anyway**. Leave your antivirus on. Write down the exact warning if you stop here.
+3. You should see a chat window titled **Home Castle**. Chat on the left, cards on the right. Across the top, six castle steps: step 1 is the one you can do today. The others say they are locked.
+4. Under that, a short progress line and a thin bar. There is no animated character in this build.
 5. A welcome card says what the app does and never does. Click **Got it**.
 
 If no window appears:
 
-- A small message should say whether **WebView2** is missing. Windows 11 normally has it. The installer page is [https://developer.microsoft.com/microsoft-edge/webview2/](https://developer.microsoft.com/microsoft-edge/webview2/). Install the Evergreen runtime, then start Home Castle again.
-- The app may open your browser instead. That is still a useful test. The page address must start with `http://127.0.0.1:` and must not be a site on the internet.
-- Starting it a second time should say Home Castle is already open, instead of a second window.
+- A message should say the piece of Windows that draws the window is missing. Windows 11 usually already has it. If you need it, install it from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) and start Home Castle again.
+- The app may open your browser instead. That is still a useful test. The address should start with `127.0.0.1`, which means "this computer only."
+- Opening it a second time should say Home Castle is already open.
 
-## 3. Read the hardware check
+## 3. Read the computer check
 
-On the **Model setup** card, before you click anything else, check:
+On the **Model setup** card, before you click anything else, look for:
 
-- GPU name. You want the RTX 3070 Ti, and a VRAM number around 8 GB.
-- RAM, in GB. Write this number down. It decides which model file is sensible (32 GB or more points at a larger file; 16 to 31 GB points at a smaller one; under 16 GB means the big models will not fit).
+- Your graphics card name, and about how much graphics memory it has. On the test PC we hope to see the RTX 3070 Ti and about 8 GB.
+- How much regular memory (RAM) the PC has. Write that number down. It is what the app uses to suggest a helper that fits.
 - Free disk space.
-- A recommended model, its size, and a one-sentence reason. Nothing downloads when this card appears.
+- A recommended helper, how big it is, and a one-sentence reason. Nothing downloads just because this card is showing.
 
-If the GPU line says none, or the VRAM looks like 4 GB, note that. Detection is wrong or it fell back to a weak source. You can still use practice mode.
+If it says no graphics card was found, or the memory looks like only 4 GB, write that down. You can still use practice mode.
 
-## 4. Practice mode, then the real model if you want
-
-**Do this first.**
+## 4. Practice mode first
 
 1. On Model setup, click **Practice offline (no download)**.
-2. The status dot should go green and the text should say practice mode.
-3. The chat can answer, but the answers are built in. They do not use your graphics card and they do not download anything.
-4. Practice mode lasts until you close the app. The next launch starts on the real-model card again.
+2. The status dot should turn green and say practice mode.
+3. The chat can answer, with built-in replies. It does not use your graphics card, and it does not download anything.
+4. Practice mode lasts until you close the app.
 
-**Real model, only if you want to try it after practice mode works.**
+A real helper is optional, and it is a large download. The test folder does not include the program that runs that helper. If it is not already on the PC, the card should say so in plain words. That is a useful result, not a failed test. You can stay in practice mode.
 
-The zip does not include llama-server. If it is not already installed, the model will not start, and the card should say so in plain words. That is a successful error check, not a failed test.
+If you already have that program and you want to try a real helper after practice mode works:
 
-If llama-server is installed:
-
-1. Restart Home Castle.
-2. Click **Accept and continue** on the recommendation (or pick another file in the list). That only saves the choice.
-3. An Approve card appears with the file name, the size, huggingface.co, and the start of the SHA-256. Click **Decline** if you do not want a multi-gigabyte download right now. Click **Approve** only if you have the disk space and the time.
-4. A mismatching file is refused. The app will not use it.
-5. On an 8 GB card the recommended file will not fit entirely in GPU memory. Part of it is meant to sit in system RAM, and it may be slow or fail to load. Write down the exact model line if it errors. You can return to practice mode without deleting anything.
+1. Close Home Castle and open it again.
+2. Click **Accept and continue** on the recommendation. That only saves the choice.
+3. An Approve card appears with the file name and size. Press **Decline** if you do not want a large download today. Press **Approve** only if you have the time and the disk space.
+4. On an 8 GB graphics card the suggested file will not fit entirely in graphics memory. Part of it uses regular memory, and it may be slow or may not start. Write down the exact message. You can come back to practice mode without deleting anything.
 
 ## 5. Confirm your home network
 
-1. On **Your network**, the detected adapter should be your home Wi-Fi or Ethernet, with a private subnet such as `192.168.1.0/24`.
-2. Type that subnet **exactly** as shown, including the slash and the number after it.
+1. On **Your network**, you should see your home Wi-Fi or cable, and an address like `192.168.1.0/24`.
+2. Type that address exactly as shown, including the slash and the number after it. That is how you tell the app, "yes, this is my home."
 3. Click **Confirm subnet**.
-4. The first time, the app saves this as your home network (Wi-Fi name when it can see it, router, and subnet). A later run on a different network should refuse to scan and tell you why.
-5. If you are at home and it says this is not your saved home network, do not force it unless you have changed router or Wi-Fi name. The button **Save this as my home network** is only for that case, and it still makes you type the subnet.
+4. The first time, the app saves this as home. Later, on a different Wi-Fi, it should refuse to look around and tell you why.
+5. If you are at home and it says this is not the saved home network, do not force it unless you changed router or Wi-Fi name. **Save this as my home network** is only for that case, and you still type the address.
 
-If it says no network was found, you are not on Wi-Fi or Ethernet with a router. Connect, then start the app again.
+If it says no network was found, connect to home Wi-Fi or cable and start the app again.
 
-## 6. Run Stage 1
+## 6. Count your bricks (step 1)
 
-1. Click **Next step** (or type `start` and Send).
+1. Click **Next step**, or type `start` and press Send.
 2. An approval card appears. Read the plain sentence and the exact command.
-3. With nmap installed, the command is an nmap ping sweep of the subnet you confirmed, not a port scan of the internet. Leave **Run as administrator** unticked the first time.
-4. Without nmap, the command is `arp -a`. The card says no packets are sent and the list will be short. A red note on the right also says nmap is missing and links to the official download.
-5. Click **Decline** once, to prove nothing happens. The card goes away and no results folder is filled in.
+3. If the looking-around tool is installed, the command is a gentle "who is here?" check of the home address you confirmed. Leave **Run as administrator** unticked the first time.
+4. If that tool is missing, the command is `arp -a`. That only reads the list of devices this PC already knows. It does not send anything out onto the network. The list will be short. A note on the right explains that, and links to the official download if you want the fuller look later.
+5. Click **Decline** once. The card goes away and nothing is looked up.
 6. Click **Next step** again, then **Approve and run**.
-7. The progress card should move, and **Cancel scan** should be there for an nmap sweep. Cancel once if you want to see it stop. Then run it again to the end. An elevated scan (the administrator box) cannot be cancelled from the app. Skip that box for this test.
-8. When it finishes, the chat gets a short summary: how many devices, which addresses, and that nothing was changed. The Results card lists them. Stage 1 on the top bar should say **done**. Stages 2 to 5 stay locked.
+7. A progress card should move. **Cancel** should be there for the fuller look. You can cancel once to see it stop, then run it again to the end. A look you started with the administrator box cannot be cancelled from the app. Skip that box for this test.
+8. When it finishes, the chat gets a short summary: how many devices, and that nothing was changed. The Results card lists them. Step 1 on the top bar should say **done**. The later steps stay locked.
 
-The address-cache list only shows devices this PC has talked to recently. Phones that were asleep may be missing. That is expected without nmap.
+Phones that were asleep may be missing from the short list. That is expected when the looking-around tool is not installed.
 
 ## 7. Save a report
 
-1. On **Results**, click **Export report**. The chat names an HTML file. Open it in your browser.
-2. Click **Export (hide names and IDs)** if you want a copy that hides MAC addresses, nicknames, and the Wi-Fi name. Use this copy if you send a report back.
-3. Optional: **Zip results**. The zip path is shown in the chat.
+1. On **Results**, click **Export report**. The chat names a web page. Open it in your browser.
+2. Click **Export (hide names and IDs)** for a copy that hides device details and your Wi-Fi name. Use this copy if you send a report back.
+3. Optional: **Zip results**. The chat shows where the zip was saved.
 
-## 8. Where files are
+## 8. Where your notes live
 
-For this unzipped exe, data is under:
+Results stay on this PC, in a folder you can open by pasting this into File Explorer:
 
 `%LOCALAPPDATA%\HomeCastle`
 
-Paste that into File Explorer's address bar.
-
 | What | Where |
 |---|---|
-| This run's devices, summary, and feedback notes | `%LOCALAPPDATA%\HomeCastle\runs\` then the newest time-stamped folder |
-| HTML report | inside that same run folder (`report.html` or `report-masked.html`) |
-| Zipped results | `%LOCALAPPDATA%\HomeCastle\results\` |
-| Model download, if you approved one | `%LOCALAPPDATA%\HomeCastle\models\` |
-| llama-server log, only if a real model was started | `%LOCALAPPDATA%\HomeCastle\logs\llama-server.log` |
-| Headless self-check log | `selftest.log` in the folder you ran the exe from |
+| This visit's devices, summary, and notes | `runs`, then the newest folder named with the date and time |
+| The report | inside that same folder (`report.html`, or `report-masked.html` for the hidden copy) |
+| A zip of the results | `results` |
+| A helper download, only if you approved one | `models` |
+| A log, only if a real helper was started | `logs` |
+| A self-check note, only if you run the check below | `selftest.log` next to the program |
 
-`feedback.md` in the run folder is the place to jot what Windows or the scan did.
+`feedback.md` in the visit folder is a good place to jot what you saw.
 
-A source checkout (running `python main.py` yourself) stores those folders in the repository instead. The exe does not.
-
-## 9. What to send back if something breaks
+## 9. What to send back
 
 Send:
 
 1. What you clicked, in order, and the exact sentence on screen. A photo is enough.
-2. The model line (practice mode, or the error under Model setup).
-3. The GPU and RAM line from the Model setup card.
-4. Whether nmap was installed, and whether the command on the card was nmap or `arp -a`.
-5. The masked report, not the full one, if a scan finished.
-6. `feedback.md` from the run folder.
-7. If the window never opened, run this in PowerShell from the `HomeCastle` folder and send `selftest.log` plus any message box text:
+2. Whether you used practice mode, or the words under Model setup if something went wrong.
+3. The graphics card and memory line from the Model setup card.
+4. Whether the Approve card showed a looking-around command or `arp -a`.
+5. The hidden report, if a look finished.
+6. `feedback.md` from the visit folder.
+7. If the window never opened, open PowerShell in the `HomeCastle` folder, run the two lines below, and send `selftest.log` plus any message text:
 
 ```powershell
 .\HomeCastle.exe --selftest
 .\HomeCastle.exe --version
 ```
 
-`--selftest` should print nothing visible (there is no console window) and should create `selftest.log` containing `selftest ok`. If that file says `selftest failed`, send it as-is.
+The self-check writes `selftest.log`. A good file says `selftest ok`. If it says `selftest failed`, send it as it is.
 
-Do not send the unmasked report, raw MAC addresses, or your Wi-Fi name, unless you are happy for those to be in the note.
+Please leave out the full report, device hardware addresses, and your Wi-Fi name, unless you are happy for those to be in the note.

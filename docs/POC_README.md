@@ -2,13 +2,13 @@
 
 What it is: a small Windows app. A window opens with a chat on the left and cards on the right. A local model (on this PC, never online) explains what it sees. **The model cannot run anything.** It can only suggest a step by name. The app shows you the exact command, and **only your click on Approve runs it.**
 
-Version 1 also includes a quality-of-life set (full phase table in ../DESIGN.md section 11): plain-English findings, device nicknames, a stage tracker, scan progress and Cancel, a home-network lock, an exportable report, "what changed", friendly error recovery, a first-run card, "Explain more simply", "Verify this fix", suggestion chips, a status bar, scan history, an audit log, dark/light mode, an optional re-scan reminder, and idle unload of the model.
+Version 1 also includes a quality-of-life set (full phase table in [DESIGN.md](DESIGN.md) section 11): plain-English findings, device nicknames, a stage tracker, scan progress and Cancel, a home-network lock, an exportable report, "what changed", friendly error recovery, a first-run card, "Explain more simply", "Verify this fix", suggestion chips, a status bar, scan history, an audit log, dark/light mode, an optional re-scan reminder, and idle unload of the model.
 
 Scope of this PoC: Stage 1 inventory. Find devices on your own home network (ping/ARP sweep), optionally check the top-100 common TCP ports on those devices, write the results to a folder, and have the model summarize them. It changes nothing on any device. No logins, no passwords, no router changes.
 
 ## The flow (diagram)
 
-![flow](flow-poc.png)
+![flow](diagrams/flow-poc.png)
 
 ```mermaid
 flowchart TD

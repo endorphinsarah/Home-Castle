@@ -172,7 +172,7 @@ flowchart TD
   G6 -- "not saved" --> DONE(["Done for now"]):::stop
 ```
 
-Rendered: `flow.png` (mermaid-cli 11 via Chrome, rendered OK). The PoC app's own flow is `poc/flow-poc.mmd` / `poc/flow-poc.png` (also rendered OK).
+Rendered: [diagrams/flow.png](diagrams/flow.png) (mermaid-cli 11 via Chrome, rendered OK). The PoC app's own flow is [diagrams/flow-poc.mmd](diagrams/flow-poc.mmd) / [diagrams/flow-poc.png](diagrams/flow-poc.png) (also rendered OK).
 
 ## 9. Baseline and differential
 Schema: `baselines/baseline.schema.json` (validated with jsonschema against `baselines/example.baseline.json`; a bad MAC is rejected). Stage 1 runs already write `inventory.json` and `diff.json`; converting a run into a full baseline (exposures, segmentation, approvals, artifact hashes) is DESIGN.
@@ -223,7 +223,7 @@ Sarah approved the full set ("All of them sound great") and asked to start with 
 
 ### 11.2 v1 UI layout
 
-![v1 layout](docs/qol-ui-layout.png)
+![v1 layout](diagrams/qol-ui-layout.png)
 
 ```mermaid
 flowchart TB
