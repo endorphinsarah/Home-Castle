@@ -1,0 +1,587 @@
+"""Local model access. The model only ever returns text; it never runs anything.
+
+Backends: llama.cpp llama-server (default, bundled, started and stopped by this app, 127.0.0.1 only),
+Ollama (optional, must already be running on 127.0.0.1), and a Stub for tests/offline UI work.
+"""
+from __future__ import annotations
+
+import atexit
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+def assert_loopback(url: str) -> None:
+    host = urllib.parse.urlparse(url).hostname
+    if host not in LOOPBACK:
+        raise LLMError(f"Refusing: model endpoint host '{host}' is not loopback.")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+# ---------- parsing model output (never trusted) ----------
+
+def parse_model_json(text: str) -> dict:
+    """Extract the first JSON object from model text. Returns {} if none. Caller must still validate every field."""
+    if not text:
+        return {}
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    try:
+        v = json.loads(t)
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        pass
+    start = t.find("{")
+    while start != -1:
+        depth = 0
+        in_str = False
+        esc = False
+        for i in range(start, len(t)):
+            ch = t[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        v = json.loads(t[start:i + 1])
+                        if isinstance(v, dict):
+                            return v
+                    except ValueError:
+                        break
+                    break
+        start = t.find("{", start + 1)
+    return {}
+
+
+# ---------- clients ----------
+
+class LLMClient:
+    name = "base"
+
+    def ready(self) -> tuple[bool, str]:
+        return False, "not configured"
+
+    def chat(self, messages: list[dict], json_mode: bool = False, max_tokens: int = 1500, timeout: int = 900) -> str:
+        raise NotImplementedError
+
+    def stop(self) -> None:
+        pass
+
+
+def _post_json(url: str, body: dict, headers: dict, timeout: int) -> dict:
+    assert_loopback(url)
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        raise LLMError(f"Model server request failed: {e}") from None
+
+
+def _get_json(url: str, headers: dict, timeout: int) -> dict:
+    assert_loopback(url)
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+class OpenAICompatClient(LLMClient):
+    """llama-server (or any OpenAI-compatible server on loopback)."""
+    name = "llama.cpp"
+
+    def __init__(self, base_url: str, api_key: str | None = None, model: str = "local", temperature: float = 0.0):
+        assert_loopback(base_url)
+        self.base = base_url.rstrip("/")
+        self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self.model = model
+        self.temperature = temperature
+        self.proc: LlamaServer | None = None
+
+    def ready(self):
+        try:
+            req = urllib.request.Request(self.base + "/health", headers=self.headers)
+            with urllib.request.urlopen(req, timeout=3) as r:
+                return (r.status == 200), "ok"
+        except Exception as e:
+            return False, str(e)[:120]
+
+    def chat(self, messages, json_mode=False, max_tokens=1500, timeout=900):
+        body = {"model": self.model, "messages": messages, "temperature": self.temperature, "max_tokens": max_tokens, "stream": False}
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        out = _post_json(self.base + "/v1/chat/completions", body, self.headers, timeout)
+        try:
+            return out["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError):
+            raise LLMError("Unexpected reply shape from model server.") from None
+
+    def stop(self):
+        if self.proc:
+            self.proc.stop()
+
+
+class OllamaClient(LLMClient):
+    name = "ollama"
+
+    def __init__(self, base_url: str, model: str, temperature: float = 0.0, num_ctx: int = 8192, keep_alive: str = "5m"):
+        assert_loopback(base_url)
+        self.base = base_url.rstrip("/")
+        self.model, self.temperature, self.num_ctx, self.keep_alive = model, temperature, num_ctx, keep_alive
+
+    def ready(self):
+        try:
+            tags = _get_json(self.base + "/api/tags", {}, 3)
+            have = any(m.get("name") == self.model or m.get("model") == self.model for m in tags.get("models", []))
+            return (have, "ok" if have else f"model '{self.model}' not pulled (run: ollama pull {self.model})")
+        except Exception as e:
+            return False, str(e)[:120]
+
+    def chat(self, messages, json_mode=False, max_tokens=1500, timeout=900):
+        body = {"model": self.model, "messages": messages, "stream": False, "keep_alive": self.keep_alive,
+                "options": {"temperature": self.temperature, "num_ctx": self.num_ctx, "num_predict": max_tokens}}
+        if json_mode:
+            body["format"] = "json"
+        out = _post_json(self.base + "/api/chat", body, {}, timeout)
+        return (out.get("message") or {}).get("content", "")
+
+
+class StubClient(LLMClient):
+    """Deterministic fake for tests and for trying the UI without a model."""
+    name = "stub"
+
+    def __init__(self, replies=None):
+        self.replies = list(replies or [])
+        self.calls: list[list[dict]] = []
+
+    def ready(self):
+        return True, "stub"
+
+    def chat(self, messages, json_mode=False, max_tokens=1500, timeout=900):
+        self.calls.append(messages)
+        if self.replies:
+            return self.replies.pop(0)
+        return json.dumps({"reply": "(stub model) I can propose the next step when you ask.", "action": None})
+
+
+# ---------- llama-server process ----------
+
+class _WinJob:
+    """Windows job object: the OS kills llama-server if this app dies, even without a clean shutdown."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.k = ctypes.windll.kernel32
+        self.h = self.k.CreateJobObjectW(None, None)
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t),
+                        ("ActiveProcessLimit", wintypes.DWORD), ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class IOC(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_ulonglong) for n in ("a", "b", "c", "d", "e", "f")]
+
+        class EXT(ctypes.Structure):
+            _fields_ = [("Basic", BASIC), ("Io", IOC), ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+        info = EXT()
+        info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        self.k.SetInformationJobObject(self.h, 9, ctypes.byref(info), ctypes.sizeof(info))
+
+    def add(self, popen) -> None:
+        self.k.AssignProcessToJobObject(self.h, int(popen._handle))
+
+
+class LlamaServer:
+    def __init__(self, binary: str, model_path: str, port: int, api_key: str, cfg: dict):
+        self.binary, self.model_path, self.port, self.api_key, self.cfg = binary, model_path, port, api_key, cfg
+        self.proc: subprocess.Popen | None = None
+        self._job = None
+        self.log_path: Path | None = None
+
+    def build_args(self, help_text: str = "") -> list[str]:
+        c = self.cfg
+        args = [self.binary, "-m", self.model_path, "--host", "127.0.0.1", "--port", str(self.port), "--api-key", self.api_key,
+                "--jinja", "-c", str(c.get("ctx", 8192)), "-ngl", str(c.get("ngl", 99))]
+        if c.get("cpu_moe", True):
+            if "--cpu-moe" in help_text or not help_text:
+                args.append("--cpu-moe")
+        args += [str(x) for x in c.get("extra_args", [])]
+        return args
+
+    def start(self, log_dir: Path) -> None:
+        try:
+            help_text = subprocess.run([self.binary, "--help"], capture_output=True, text=True, timeout=30, shell=False).stdout
+        except Exception:
+            help_text = ""
+        args = self.build_args(help_text)
+        assert "127.0.0.1" == args[args.index("--host") + 1], "llama-server must bind loopback"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.log_path = log_dir / "llama-server.log"
+        logf = open(self.log_path, "ab")
+        flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+        env = dict(os.environ, DO_NOT_TRACK="1", HF_HUB_DISABLE_TELEMETRY="1")
+        self.proc = subprocess.Popen(args, stdout=logf, stderr=logf, creationflags=flags, shell=False, env=env)
+        if sys.platform == "win32":
+            try:
+                self._job = _WinJob()
+                self._job.add(self.proc)
+            except Exception:
+                self._job = None
+        atexit.register(self.stop)
+
+    def wait_ready(self, client: OpenAICompatClient, timeout: int = 900) -> None:
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if self.proc and self.proc.poll() is not None:
+                raise LLMError(f"llama-server exited with code {self.proc.returncode}. See {self.log_path}.")
+            ok, _ = client.ready()
+            if ok:
+                return
+            time.sleep(1.5)
+        raise LLMError("llama-server did not become ready in time.")
+
+    def stop(self) -> None:
+        p = self.proc
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        self.proc = None
+
+
+def find_llama_server(configured: str | None, app_dir: Path) -> str | None:
+    cands = [configured] if configured else []
+    exe = "llama-server.exe" if sys.platform == "win32" else "llama-server"
+    cands += [str(app_dir / "llama" / exe), str(app_dir / exe)]
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return shutil.which("llama-server")
+
+
+def start_llamacpp(cfg_llama: dict, models_dir: Path, app_dir: Path, log_dir: Path) -> OpenAICompatClient:
+    binary = find_llama_server(cfg_llama.get("binary"), app_dir)
+    if not binary:
+        raise LLMError("llama-server not found. Put llama-server(.exe) in the app's 'llama' folder or set llama_cpp.binary in config.")
+    model = cfg_llama.get("model_path") or str(models_dir / cfg_llama["model_file"])
+    if not os.path.isfile(model):
+        raise LLMError("Model file is missing.")
+    port, key = free_port(), secrets.token_urlsafe(24)
+    srv = LlamaServer(binary, model, port, key, cfg_llama)
+    client = OpenAICompatClient(f"http://127.0.0.1:{port}", api_key=key)
+    srv.start(log_dir)
+    client.proc = srv
+    srv.wait_ready(client)
+    return client
+
+
+# ---------- model download with SHA-256 ----------
+
+def sha256_file(path: Path, progress=None, chunk: int = 8 * 2**20) -> str:
+    h = hashlib.sha256()
+    total = path.stat().st_size
+    done = 0
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(chunk)
+            if not b:
+                break
+            h.update(b)
+            done += len(b)
+            if progress:
+                progress("verifying", done, total)
+    return h.hexdigest()
+
+
+def verify_model(path: Path, expected_sha: str, expected_size: int | None, progress=None) -> bool:
+    """True only if the file matches the pinned SHA-256. Caches a positive result keyed to size+mtime."""
+    if not path.is_file():
+        return False
+    st = path.stat()
+    if expected_size and st.st_size != expected_size:
+        return False
+    marker = path.with_suffix(path.suffix + ".verified")
+    stamp = f"{expected_sha} {st.st_size} {st.st_mtime_ns}"
+    if marker.is_file() and marker.read_text().strip() == stamp:
+        return True
+    if sha256_file(path, progress).lower() != expected_sha.lower():
+        return False
+    marker.write_text(stamp)
+    return True
+
+
+def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib.request.urlopen, free_bytes=None) -> Path:
+    """Download (resumable) to <file>.part, verify SHA-256 against the PINNED value, then rename. Refuses unpinned downloads."""
+    sha = (model_cfg.get("sha256") or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise LLMError("No pinned SHA-256 for this model in config; refusing to download.")
+    url = model_cfg["url"]
+    if urllib.parse.urlparse(url).scheme != "https" or urllib.parse.urlparse(url).hostname not in ("huggingface.co",):
+        raise LLMError("Model URL must be https://huggingface.co/...")
+    models_dir.mkdir(parents=True, exist_ok=True)
+    dest = models_dir / model_cfg["file"]
+    size = model_cfg.get("size_bytes")
+    if verify_model(dest, sha, size, progress):
+        return dest
+    part = dest.with_suffix(dest.suffix + ".part")
+    have = part.stat().st_size if part.exists() else 0
+    if size:
+        import hardware
+        free = free_bytes if free_bytes is not None else hardware.free_disk_bytes(models_dir)
+        need = max(0, size - have) + 2 * 2**30
+        if free is not None and free < need:
+            raise LLMError(f"Not enough free disk space: need about {need / 1e9:.1f} GB more, only {free / 1e9:.1f} GB free.")
+    req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+    with opener(req, timeout=60) as r:
+        if have and getattr(r, "status", 200) != 206:
+            have = 0
+        mode = "ab" if have else "wb"
+        total = (size or 0)
+        with open(part, mode) as f:
+            got = have
+            while True:
+                b = r.read(4 * 2**20)
+                if not b:
+                    break
+                f.write(b)
+                got += len(b)
+                if progress:
+                    progress("downloading", got, total)
+    if sha256_file(part, progress).lower() != sha:
+        bad = part.with_suffix(".bad")
+        part.replace(bad)
+        raise LLMError(f"SHA-256 mismatch. The download was NOT used (kept as {bad.name}).")
+    if size and part.stat().st_size != size:
+        raise LLMError("Downloaded size does not match the pinned size.")
+    part.replace(dest)
+    verify_model(dest, sha, size)
+    return dest
+
+
+# ---------- manager used by the backend ----------
+
+class LLMManager:
+    """Owns the model client and its lifecycle.
+    State: needs_setup | model_missing | starting | ready | error.
+    The model comes from models_manifest.json; the user's accepted/overridden choice is stored in <data>/model-choice.json."""
+
+    def __init__(self, cfg: dict, app_dir: Path, data_dir: Path, client: LLMClient | None = None, hw=None):
+        self.cfg, self.app_dir, self.data_dir = cfg, Path(app_dir), Path(data_dir)
+        self.client: LLMClient | None = client
+        self.state = "ready" if client else "starting"
+        self.message = "stub" if client else "starting"
+        self._lock = threading.Lock()
+        self._hw = hw                      # injectable replacement for hardware.detect
+        self._plan_cache = None
+        self.idle_minutes = int(cfg.get("idle_unload_minutes", 15))
+        self._clock = time.monotonic
+        self._last_used = self._clock()
+        mp = self.app_dir / "models_manifest.json"
+        self.manifest = json.loads(mp.read_text(encoding="utf-8")) if mp.is_file() else {"models": [], "partial_offload_preference": []}
+
+    @property
+    def _backend(self) -> str:
+        return self.cfg.get("backend", "llamacpp")
+
+    def _models_dir(self) -> Path:
+        return Path(self.cfg["llama_cpp"].get("model_dir") or (self.data_dir / "models"))
+
+    def _choice_path(self) -> Path:
+        return self.data_dir / "model-choice.json"
+
+    def choice_id(self) -> str | None:
+        try:
+            return json.loads(self._choice_path().read_text(encoding="utf-8")).get("model_id")
+        except (OSError, ValueError):
+            return None
+
+    def entry(self) -> dict | None:
+        cid = self.choice_id()
+        return next((m for m in self.manifest["models"] if m["id"] == cid), None)
+
+    def plan(self, refresh: bool = False) -> dict:
+        """Hardware + recommended model + reason + alternatives, for the setup card."""
+        import hardware
+        import select_model
+        if self._plan_cache and not refresh and time.time() - self._plan_cache[0] < 20:
+            return self._plan_cache[1]
+        hw = (self._hw or hardware.detect)(self._models_dir())
+        sel = select_model.select(self.manifest, hw.get("best_gpu"), hw["ram"]["total_mb"], hw.get("free_disk_bytes"))
+        out = {"hardware": {"gpus": hw["gpus"], "best_gpu": hw.get("best_gpu"), "ram": hw["ram"], "free_disk_gb": round((hw.get("free_disk_bytes") or 0) / 1e9, 1)},
+               "selection": sel, "chosen": self.choice_id(), "all_models": [select_model._view(m) for m in self.manifest["models"]]}
+        self._plan_cache = (time.time(), out)
+        return out
+
+    def set_choice(self, model_id: str) -> dict:
+        """Accept the recommendation or override with another manifest entry. Does NOT download anything."""
+        if not any(m["id"] == model_id for m in self.manifest["models"]):
+            raise LLMError("Unknown model id.")
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self._choice_path().write_text(json.dumps({"model_id": model_id}), encoding="utf-8")
+        self.client = None
+        self.init()
+        return {"state": self.state, "message": self.message}
+
+    def init(self) -> None:
+        """Called in a background thread at startup so the window opens immediately."""
+        b = self._backend
+        try:
+            if b == "stub":
+                self.client, self.state, self.message = StubClient(), "ready", "stub model (no real model)"
+            elif b == "ollama":
+                o = self.cfg["ollama"]
+                c = OllamaClient(o["base_url"], o["model"], num_ctx=o.get("num_ctx", 8192))
+                ok, msg = c.ready()
+                if ok:
+                    self.client, self.state, self.message = c, "ready", f"ollama {o['model']}"
+                else:
+                    self.state, self.message = "error", msg
+            else:
+                e = self.entry()
+                if e is None:
+                    self.state, self.message = "needs_setup", "choose a model in the setup card"
+                elif not (self._models_dir() / e["file"]).is_file():
+                    self.state, self.message = "model_missing", f"{e['file']} not downloaded yet"
+                else:
+                    self.start()
+        except Exception as ex:
+            self.state, self.message = "error", str(ex)[:300]
+
+    def download_info(self):
+        e = self.entry()
+        if self._backend != "llamacpp" or self.state != "model_missing" or e is None:
+            return None
+        return {"file": e["file"], "size_gb": round(e["file_size_bytes"] / 1e9, 1), "host": urllib.parse.urlparse(e["url"]).hostname, "sha256": e["sha256"], "url": e["url"]}
+
+    def download(self, progress=None) -> None:
+        e = self.entry()
+        if e is None:
+            raise LLMError("No model chosen.")
+        ensure_model({"url": e["url"], "file": e["file"], "sha256": e["sha256"], "size_bytes": e["file_size_bytes"]}, self._models_dir(), progress)
+
+    def start(self) -> None:
+        with self._lock:
+            e = self.entry()
+            self.state, self.message = "starting", "loading the model (first load can take a few minutes)"
+            path = self._models_dir() / e["file"]
+            if not verify_model(path, e["sha256"], e["file_size_bytes"]):
+                self.state, self.message = "error", "model file failed SHA-256 verification; delete it and download again"
+                return
+            m = dict(self.cfg["llama_cpp"])
+            if m.get("cpu_moe", "auto") == "auto":
+                try:
+                    m["cpu_moe"] = self.plan()["selection"]["mode"] != "full_gpu"
+                except Exception:
+                    m["cpu_moe"] = True
+            try:
+                self.client = start_llamacpp({**m, "model_path": str(path)}, self._models_dir(), self.app_dir, self.data_dir / "logs")
+                self.state, self.message = "ready", f"llama.cpp {e['file']}"
+            except Exception as ex:
+                self.state, self.message = "error", str(ex)[:300]
+                return
+        if self.cfg.get("smoke_test", True):
+            self.smoke_test()
+
+    def smoke_test(self) -> bool:
+        """One tiny local request after (re)start. Reports only; never changes state to error."""
+        if self.client is None:
+            return False
+        try:
+            out = self.client.chat([{"role": "user", "content": "Reply with exactly the word OK."}], json_mode=False, max_tokens=16, timeout=300)
+            ok = bool(out and out.strip())
+            self.message += " - smoke test passed" if ok else " - smoke test: empty reply"
+            return ok
+        except Exception as ex:
+            self.message += f" - smoke test FAILED: {str(ex)[:120]}"
+            return False
+
+    # ----- idle unload / wake / restart -----
+    def touch(self) -> None:
+        self._last_used = self._clock()
+
+    def maybe_unload(self, busy: bool = False) -> bool:
+        """Free the GPU/RAM after idle_minutes without use (0 = never). Only for the llama-server we started ourselves."""
+        c = self.client
+        if busy or self.state != "ready" or self.idle_minutes <= 0 or self._backend != "llamacpp" or c is None or getattr(c, "proc", None) is None:
+            return False
+        if self._clock() - self._last_used < self.idle_minutes * 60:
+            return False
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            self.client = None
+            self.state, self.message = "unloaded", f"unloaded after {self.idle_minutes} idle minutes to free memory; it wakes when you chat"
+        finally:
+            self._lock.release()
+        try:
+            c.stop()
+        except Exception:
+            pass
+        return True
+
+    def ensure_loaded(self) -> None:
+        if self.state == "unloaded":
+            self.state, self.message = "starting", "waking the model"
+            self.touch()
+            threading.Thread(target=self.init, daemon=True).start()
+
+    def restart(self) -> None:
+        """Stop the model server (if we own one) and load it again."""
+        c, self.client = self.client, None
+        if c is not None:
+            try:
+                c.stop()
+            except Exception:
+                pass
+        self._plan_cache = None
+        self.state, self.message = "starting", "restarting the model"
+        self.touch()
+        threading.Thread(target=self.init, daemon=True).start()
+
+    def describe(self) -> dict:
+        return {"backend": self._backend, "state": self.state, "message": self.message, "model_id": self.choice_id()}
+
+    def stop(self) -> None:
+        c = self.client
+        if c is not None and hasattr(c, "stop"):
+            c.stop()
