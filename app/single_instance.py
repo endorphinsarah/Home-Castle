@@ -18,6 +18,11 @@ class InstanceLock:
         try:
             if sys.platform == "win32":
                 import msvcrt
+                # Locking a zero-length file fails on Windows, and the app would then say it is already open.
+                fh.seek(0, os.SEEK_END)
+                if fh.tell() < 1:
+                    fh.write("\0")
+                    fh.flush()
                 fh.seek(0)
                 msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
             else:
@@ -26,9 +31,10 @@ class InstanceLock:
         except OSError:
             fh.close()
             return False
+        pid = str(os.getpid())
         fh.seek(0)
+        fh.write(pid)
         fh.truncate()
-        fh.write(str(os.getpid()))
         fh.flush()
         self._fh = fh
         return True

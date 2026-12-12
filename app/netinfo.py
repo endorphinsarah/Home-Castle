@@ -37,8 +37,14 @@ def detect_subnets(run=subprocess.run) -> list[dict]:
             iface = ipaddress.ip_interface(f"{d['ip']}/{d['prefix']}")
         except (KeyError, ValueError):
             continue
+        gw = d.get("gateway")
+        if isinstance(gw, list):
+            gw = gw[0] if gw else None
+        if isinstance(gw, dict):
+            gw = gw.get("NextHop") or gw.get("nextHop")
+        gw = str(gw).strip() if gw else None
         out.append({"index": i, "alias": str(d.get("alias")), "ip": str(iface.ip), "prefix": iface.network.prefixlen,
-                    "gateway": d.get("gateway"), "cidr": str(iface.network)})
+                    "gateway": gw or None, "cidr": str(iface.network)})
     return out
 
 
@@ -74,23 +80,48 @@ def find_nmap(configured: str | None = None) -> str | None:
 
 
 def npcap_present() -> bool:
+    """True when Npcap (or a WinPcap-compatible wpcap.dll) looks installed. Never installs anything."""
     if not IS_WIN:
         return False
     root = os.environ.get("SystemRoot", r"C:\Windows")
-    return os.path.isfile(os.path.join(root, "System32", "Npcap", "wpcap.dll"))
+    candidates = [
+        os.path.join(root, "System32", "Npcap", "wpcap.dll"),
+        os.path.join(root, "System32", "wpcap.dll"),
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Npcap", "wpcap.dll"),
+    ]
+    if any(os.path.isfile(p) for p in candidates):
+        return True
+    try:
+        import winreg
+        for sub in (r"SYSTEM\CurrentControlSet\Services\npcap", r"SOFTWARE\Npcap"):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, sub):
+                    return True
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return False
 
 
 def webview2_present() -> bool | None:
+    """True/False on Windows, None elsewhere. Checks both the 32-bit EdgeUpdate key and the native 64-bit key."""
     if not IS_WIN:
         return None
     try:
         import winreg
         guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-        for hive, sub in ((winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
-                          (winreg.HKEY_CURRENT_USER, "Software\\Microsoft\\EdgeUpdate\\Clients\\" + guid)):
+        keys = (
+            (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
+            (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
+            (winreg.HKEY_CURRENT_USER, "Software\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
+        )
+        for hive, sub in keys:
             try:
-                with winreg.OpenKey(hive, sub):
-                    return True
+                with winreg.OpenKey(hive, sub) as k:
+                    pv, _ = winreg.QueryValueEx(k, "pv")
+                    if str(pv).strip():
+                        return True
             except OSError:
                 continue
         return False

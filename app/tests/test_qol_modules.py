@@ -304,7 +304,7 @@ def test_audit_log_plain_english(tmp_path):
 
 # ---------- reminder ----------
 def test_reminder_xml_is_least_privilege_and_never_scans(tmp_path):
-    x = rm.build_task_xml("C:\\App\\HomeHardening.exe", "--remind", 30, "19:00")
+    x = rm.build_task_xml("C:\\App\\HomeCastle.exe", "--remind", 30, "19:00")
     assert "LeastPrivilege" in x and "<Arguments>--remind</Arguments>" in x and "<DaysInterval>30</DaysInterval>" in x and "T19:00:00" in x
     assert "nmap" not in x.lower() and "HighestAvailable" not in x
     for bad in ((0, "19:00"), (400, "19:00"), (True, "19:00"), (30, "25:00"), (30, "7pm"), (30, None)):
@@ -339,7 +339,6 @@ def test_chips_are_code_generated_and_limited():
 
 
 # ---------- single instance ----------
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows locking path is untested here")
 def test_single_instance_lock(tmp_path):
     a, b = InstanceLock(tmp_path / "app.lock"), InstanceLock(tmp_path / "app.lock")
     assert a.acquire() is True

@@ -1,4 +1,4 @@
-# Home Hardening: design v0 (updated for the double-click app PoC)
+# Home Castle: design v0 (updated for the double-click app PoC)
 
 > **Repository layout note (Home-Castle repo):** paths in this document refer to the original working folder. In this repository: `poc/app` is `app/`, `poc/build` is `packaging/`, `skills/home-hardening/` is `skills/stages/`, flow diagrams are in `docs/diagrams/`, and the PoC guide `poc/README.md` is `docs/POC_README.md`. `poc/legacy-ps`, `install/`, `compose/`, `config/` and `baselines/` were not copied into this repository.
 
@@ -178,7 +178,7 @@ Rendered: `flow.png` (mermaid-cli 11 via Chrome, rendered OK). The PoC app's own
 Schema: `baselines/baseline.schema.json` (validated with jsonschema against `baselines/example.baseline.json`; a bad MAC is rejected). Stage 1 runs already write `inventory.json` and `diff.json`; converting a run into a full baseline (exposures, segmentation, approvals, artifact hashes) is DESIGN.
 
 ## 10. Packaging
-PyInstaller onedir (`poc/build/homehardening.spec`) plus Inno Setup per-user installer (`installer.iss`). Bundles the app, UI, config, prompts and optionally llama-server. Does not bundle nmap, Npcap or the model. First run downloads the model after an approval card and verifies SHA-256. Closing the window stops llama-server (with a Windows job object as a backstop). Untested on Windows.
+PyInstaller onedir (`poc/build/homecastle.spec`) plus Inno Setup per-user installer (`installer.iss`). Bundles the app, UI, config, prompts and optionally llama-server. Does not bundle nmap, Npcap or the model. First run downloads the model after an approval card and verifies SHA-256. Closing the window stops llama-server (with a Windows job object as a backstop). Untested on Windows.
 
 ## 11. Quality-of-life features (v1 starter / v2 / later)
 
@@ -233,7 +233,7 @@ flowchart TB
   classDef gate fill:#fff3cd,stroke:#b8860b,stroke-width:3px,color:#000
   classDef over fill:#f3e5f5,stroke:#6a1b9a,color:#000
 
-  subgraph WIN["Home Hardening window (v1 layout)"]
+  subgraph WIN["Home Castle window (v1 layout)"]
     direction TB
     SB["STATUS BAR<br/>model dot + Restart | nmap + Npcap or basic mode |<br/>Wi-Fi name, subnet, home check | VPN warning | Offline mode"]:::bar
     NAV["Buttons: About | History | Audit log | Is everything working? | Settings"]:::bar

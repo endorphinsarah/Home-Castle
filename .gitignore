@@ -37,6 +37,9 @@ packaging/vendor/
 dist/
 build/
 
+# Self-test log written next to the process
+selftest.log
+
 # Local runtime
 app/llama/
 llama/

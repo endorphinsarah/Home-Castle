@@ -1,0 +1,75 @@
+name: Windows alpha
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r app/requirements-dev.txt jsonschema
+
+      - name: Run tests
+        working-directory: app
+        run: python -m pytest -q
+
+      - name: Build HomeCastle
+        working-directory: packaging
+        run: pyinstaller homecastle.spec --noconfirm
+
+      - name: Smoke test the exe
+        working-directory: packaging
+        shell: pwsh
+        run: |
+          $exe = Join-Path (Get-Location) "dist\HomeCastle\HomeCastle.exe"
+          if (-not (Test-Path $exe)) { throw "HomeCastle.exe was not built" }
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest" -Wait -PassThru -WorkingDirectory (Get-Location)
+          if (Test-Path .\selftest.log) { Get-Content .\selftest.log -Raw }
+          if ($null -eq $p.ExitCode) { throw "selftest produced no exit code" }
+          if ($p.ExitCode -ne 0) { throw "selftest failed with exit code $($p.ExitCode)" }
+
+      - name: Zip the app
+        working-directory: packaging
+        shell: pwsh
+        run: |
+          $zip = Join-Path (Resolve-Path ..) "HomeCastle-alpha-win64.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path .\dist\HomeCastle -DestinationPath $zip
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        working-directory: packaging
+        shell: pwsh
+        run: |
+          $pf86 = [Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
+          $iscc = @(
+            (Join-Path $pf86 "Inno Setup 6\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          & $iscc .\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeCastle-alpha-win64
+          path: |
+            HomeCastle-alpha-win64.zip
+            packaging/dist-installer/*.exe
+          if-no-files-found: error

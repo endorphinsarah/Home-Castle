@@ -172,34 +172,68 @@ def check_argv(argv: list[str], net, run_dir: Path, nmap: str) -> None:
 
 # ---------- command executor (swap out in tests) ----------
 
+def _taskkill_tree(pid: int, force: bool) -> None:
+    """End a Windows process and its children. /T is the process-tree equivalent of a POSIX process group."""
+    cmd = ["taskkill", "/PID", str(int(pid)), "/T"]
+    if force:
+        cmd.append("/F")
+    subprocess.run(cmd, capture_output=True, timeout=20, shell=False)
+
+
 def run_command(argv: list[str], elevated: bool, log_path: Path, timeout: int = 1800, on_proc=None) -> int:
     """Runs argv without a shell. on_proc(proc) lets the caller kill the child (Cancel button)."""
     if elevated and sys.platform == "win32":
         return _run_elevated_windows(argv, timeout)
-    flags = 0x08000000 if sys.platform == "win32" else 0     # CREATE_NO_WINDOW (Windows only; untested here)
-    extra = {"creationflags": flags} if sys.platform == "win32" else {"start_new_session": True}     # own process group on POSIX so Cancel ends children too
+    extra = {"start_new_session": True} if sys.platform != "win32" else {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, shell=False, **extra)
+    if sys.platform == "win32":
+        try:
+            proc._hh_job = llmmod.attach_job(proc)
+        except Exception:
+            proc._hh_job = None
     if on_proc:
         on_proc(proc)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        stop_process(proc, grace_s=1.0)
         out, err = proc.communicate()
     log_path.write_text((out or "") + "\n--- stderr ---\n" + (err or ""), encoding="utf-8", errors="replace")
     return proc.returncode
 
 
 def stop_process(proc, grace_s: float = 3.0) -> None:
-    """Polite terminate, then kill. Safe to call on an already finished process."""
+    """Stop a scan process and its children. Safe to call on an already finished process."""
     if proc is None or proc.poll() is not None:
         return
-    def sig(kill: bool) -> None:
-        if sys.platform != "win32":
-            import signal
-            os.killpg(proc.pid, signal.SIGKILL if kill else signal.SIGTERM)
+    if sys.platform == "win32":
+        job = getattr(proc, "_hh_job", None)
+        if job is not None:
+            try:
+                job.terminate()
+            except Exception:
+                _taskkill_tree(proc.pid, force=False)
         else:
-            (proc.kill if kill else proc.terminate)()
+            try:
+                _taskkill_tree(proc.pid, force=False)
+            except Exception:
+                proc.terminate()
+        try:
+            proc.wait(timeout=grace_s)
+        except Exception:
+            try:
+                _taskkill_tree(proc.pid, force=True)
+            except Exception:
+                pass
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        return
+
+    def sig(kill: bool) -> None:
+        import signal
+        os.killpg(proc.pid, signal.SIGKILL if kill else signal.SIGTERM)
     try:
         sig(False)
         proc.wait(timeout=grace_s)
@@ -211,7 +245,11 @@ def stop_process(proc, grace_s: float = 3.0) -> None:
 
 
 def _run_elevated_windows(argv: list[str], timeout: int) -> int:
-    """UAC prompt (Windows shows it; that is a second human gate). Output goes to the -oN/-oX files, not a pipe."""
+    """UAC prompt (Windows shows it; that is a second human gate). Output goes to the -oN/-oX files, not a pipe.
+
+    The elevated process is outside this app's job, so Cancel cannot stop it. A timeout does stop it.
+    Handles are passed as HANDLE, not as a default 32-bit int.
+    """
     import ctypes
     from ctypes import wintypes
 
@@ -220,6 +258,18 @@ def _run_elevated_windows(argv: list[str], timeout: int) -> int:
                     ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR), ("lpDirectory", wintypes.LPCWSTR),
                     ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR),
                     ("hkeyClass", wintypes.HKEY), ("dwHotKey", wintypes.DWORD), ("hIconOrMonitor", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(SEI)]
+    shell32.ShellExecuteExW.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
     sei = SEI()
     sei.cbSize = ctypes.sizeof(SEI)
     sei.fMask = 0x40  # SEE_MASK_NOCLOSEPROCESS
@@ -227,12 +277,26 @@ def _run_elevated_windows(argv: list[str], timeout: int) -> int:
     sei.lpFile = argv[0]
     sei.lpParameters = subprocess.list2cmdline(argv[1:])
     sei.nShow = 0
-    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):
+    if not shell32.ShellExecuteExW(ctypes.byref(sei)):
         raise PolicyError("Administrator permission was not granted (UAC declined or failed).")
-    ctypes.windll.kernel32.WaitForSingleObject(sei.hProcess, timeout * 1000)
+    if not sei.hProcess:
+        raise PolicyError("Windows did not return a process for the elevated scan, so it was not run.")
+    WAIT_TIMEOUT = 0x102
+    STILL_ACTIVE = 259
+    wait_ms = min(max(int(timeout), 1) * 1000, 0xFFFFFFFE)
+    waited = kernel32.WaitForSingleObject(sei.hProcess, wait_ms)
+    if waited == WAIT_TIMEOUT:
+        kernel32.TerminateProcess(sei.hProcess, 1)
+        kernel32.WaitForSingleObject(sei.hProcess, 5000)
+        kernel32.CloseHandle(sei.hProcess)
+        raise PolicyError("The elevated scan timed out and was stopped. Nothing on your devices was changed.")
     code = wintypes.DWORD()
-    ctypes.windll.kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
-    ctypes.windll.kernel32.CloseHandle(sei.hProcess)
+    if not kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code)):
+        kernel32.CloseHandle(sei.hProcess)
+        raise PolicyError("Could not read the result of the elevated scan.")
+    kernel32.CloseHandle(sei.hProcess)
+    if int(code.value) == STILL_ACTIVE:
+        raise PolicyError("The elevated scan did not finish.")
     return int(code.value)
 
 
@@ -398,6 +462,8 @@ class Backend:
                 continue
             if s.kind == "scan" and self.locked_net is None:
                 continue
+            if n == "inventory_ports" and not self.nmap:
+                continue
             if n in self.done or any(r not in self.done for r in s.requires):
                 continue
             out.append(n)
@@ -462,6 +528,10 @@ class Backend:
     # ----- proposals -----
     def _plain(self, action: str, **kw) -> str:
         if action == "inventory_discovery":
+            if not self.nmap:
+                return ("nmap is not installed, so this does not sweep the network. It only reads the address cache already on this PC "
+                        f"({self.locked_net}). That lists devices this PC has talked to recently, and it sends no packets. "
+                        "Install nmap for a full look. Nothing on any device is changed.")
             return (f"Look for devices on your home network ({self.locked_net}) by sending a few harmless 'are you there?' pings. "
                     "It only looks. It changes nothing on any device.")
         if action == "inventory_ports":
@@ -503,8 +573,8 @@ class Backend:
                 raise PolicyError("Confirm your subnet first (type it in the box).")
             if "cidr" in args and args["cidr"] != str(self.locked_net):
                 raise PolicyError(f"Refusing: proposed subnet '{args['cidr']}' is not the confirmed subnet {self.locked_net}.")
-            if not self.nmap:
-                raise PolicyError("nmap is not installed. Use the setup panel link to install it, then restart.")
+            if not self.nmap and action != "inventory_discovery":
+                raise PolicyError("nmap is not installed, so this step cannot run. Install nmap from https://nmap.org/download.html and restart. Finding devices can still use the address cache.")
             self._assert_same_network()
         elif "cidr" in args:
             raise PolicyError("That action takes no subnet.")
@@ -530,11 +600,17 @@ class Backend:
         meta: dict = {}
         plain = ""
         if action == "inventory_discovery":
-            argv = build_argv(action, self.nmap, self.locked_net, self.run_dir, self.cfg["scan"], self.mode)
-            targets = [f"{self.locked_net} ({self.locked_net.num_addresses} addresses)"]
-            check_argv(argv, self.locked_net, self.run_dir, self.nmap)
-            display = subprocess.list2cmdline(argv)
-            plain = self._plain(action)
+            if not self.nmap:
+                argv = ["arp", "-a"]
+                targets = [f"{self.locked_net} (address cache on this PC only)"]
+                display = "arp -a"
+                plain = self._plain(action)
+            else:
+                argv = build_argv(action, self.nmap, self.locked_net, self.run_dir, self.cfg["scan"], self.mode)
+                targets = [f"{self.locked_net} ({self.locked_net.num_addresses} addresses)"]
+                check_argv(argv, self.locked_net, self.run_dir, self.nmap)
+                display = subprocess.list2cmdline(argv)
+                plain = self._plain(action)
         elif action == "inventory_ports":
             if not self.discovered:
                 raise PolicyError("Discovery found no hosts to scan.")
@@ -583,8 +659,9 @@ class Backend:
             display = subprocess.list2cmdline(argv)
             targets = [remmod.TASK_NAME]
             plain = self._plain(action)
-        prop = Proposal(pid, action, argv, display, str(self.locked_net) if self.locked_net else "", targets, self.mode, origin,
-                        self.clock(), spec.elevatable and self.npcap and sys.platform == "win32", plain=plain, meta=meta)
+        scan_mode = "arp" if argv == ["arp", "-a"] else self.mode
+        prop = Proposal(pid, action, argv, display, str(self.locked_net) if self.locked_net else "", targets, scan_mode, origin,
+                        self.clock(), spec.elevatable and bool(self.nmap) and self.npcap and sys.platform == "win32", plain=plain, meta=meta)
         if self._vpn() and spec.kind == "scan":
             prop.meta["vpn"] = self._vpn()
         self.proposals[pid] = prop
@@ -636,7 +713,11 @@ class Backend:
                 if p.action in self.done or any(r not in self.done for r in spec.requires):
                     raise PolicyError("Out of order.")
                 self._assert_same_network()
-                check_argv(p.argv, self.locked_net, self.run_dir, self.nmap)
+                if p.argv == ["arp", "-a"]:
+                    if self.nmap:
+                        raise PolicyError("nmap is installed, so the address-cache fallback is not used.")
+                else:
+                    check_argv(p.argv, self.locked_net, self.run_dir, self.nmap)
             elif p.action in ("schedule_reminder", "remove_reminder"):
                 remmod.check_argv(p.argv, self.data_dir)
             if elevated and not p.elevation_available:
@@ -736,6 +817,13 @@ class Backend:
         p.status = "done"
 
     def _do_scan(self, p: Proposal, elevated: bool) -> None:
+        if p.argv == ["arp", "-a"]:
+            try:
+                self._do_arp(p)
+            except PolicyError:
+                p.status = "error"
+                raise
+            return
         t0 = self.clock()
         try:
             rc = self.executor(p.argv, elevated, self.run_dir / f"{p.action}-{p.id}.log" if p.action == "verify_check" else self.run_dir / f"{p.action}.log")
@@ -775,13 +863,35 @@ class Backend:
         (self.run_dir / "verifications.json").write_text(json.dumps(self.verifications, indent=2), encoding="utf-8")
         self._ledger("verify_result", finding=p.meta["finding_id"], result=result)
 
-    def _after_scan(self, action: str) -> None:
-        disc = inv.parse_nmap_xml(self.run_dir / "discovery.xml")
-        ports = inv.parse_nmap_xml(self.run_dir / "ports.xml") if (self.run_dir / "ports.xml").is_file() else []
+    def _do_arp(self, p: Proposal) -> None:
+        """Approved no-nmap fallback: read this PC's ARP cache. Sends no packets."""
+        t0 = self.clock()
+        if p.argv != ["arp", "-a"]:
+            p.status = "error"
+            raise PolicyError("Refusing: the no-nmap fallback may only run arp -a.")
+        self._assert_same_network()
+        text = self._arp_text if self._arp_text is not None else netinfo.read_arp_text()
+        (self.run_dir / "arp.txt").write_text(text or "", encoding="utf-8", errors="replace")
+        if self._cancel.is_set():
+            p.status = "cancelled"
+            self._ledger("scan_cancelled", action=p.action, seconds=round(self.clock() - t0, 1))
+            raise Cancelled()
+        self._ledger("arp_fallback_finished", action=p.action, seconds=round(self.clock() - t0, 1))
         with self.lock:
-            self.discovered = [h["ip"] for h in disc if h["state"] == "up"]
+            self.done.add(p.action)
+            p.status = "done"
+        self._after_scan(p.action, arp_only=True)
+
+    def _after_scan(self, action: str, arp_only: bool = False) -> None:
+        disc = [] if arp_only or not (self.run_dir / "discovery.xml").is_file() else inv.parse_nmap_xml(self.run_dir / "discovery.xml")
+        ports = inv.parse_nmap_xml(self.run_dir / "ports.xml") if (self.run_dir / "ports.xml").is_file() else []
         arp_text = self._arp_text if self._arp_text is not None else netinfo.read_arp_text()
         arp = inv.parse_arp_table(arp_text, self.locked_net)
+        with self.lock:
+            if disc:
+                self.discovered = [h["ip"] for h in disc if h["state"] == "up"]
+            elif arp_only:
+                self.discovered = [a["ip"] for a in arp]
         known = {}
         kp = self.data_dir / "known-devices.json"
         if kp.is_file():
@@ -796,7 +906,7 @@ class Backend:
         (self.run_dir / "inventory.json").write_text(json.dumps(cur, indent=2), encoding="utf-8")
         (self.run_dir / "diff.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
         env = {"run_id": self.run_id, "time_local": dt.datetime.now().astimezone().isoformat(), "hardware": {**netinfo.hardware_info(), "detected": hardware.detect(self.data_dir)},
-               "is_admin": netinfo.is_admin(), "nmap": self.nmap, "npcap": self.npcap, "scan_mode": self.mode, "subnet": str(self.locked_net),
+               "is_admin": netinfo.is_admin(), "nmap": self.nmap, "npcap": self.npcap, "scan_mode": "arp" if arp_only else self.mode, "subnet": str(self.locked_net),
                "llm": self.llm_mgr.describe(), "scan_cfg": self.cfg["scan"]}
         (self.run_dir / "env.json").write_text(json.dumps(env, indent=2), encoding="utf-8")
         tpl = self.app_dir / "prompts" / "feedback-template.md"
@@ -808,9 +918,18 @@ class Backend:
             self.new_keys |= new_keys
             self.findings = findmod.derive_findings(cur, self.verifications)
         (self.run_dir / "findings.json").write_text(json.dumps(self.findings, indent=2), encoding="utf-8")
-        if self.cfg.get("auto_summarize", True) and self.llm_mgr.client is not None:
+        builtin = inv.plain_summary(cur, d, limited=arp_only)
+        wrote_model = False
+        client = self.llm_mgr.client
+        if self.cfg.get("auto_summarize", True) and client is not None and getattr(client, "name", "") != "stub":
             self.job["label"] = "Writing summary with the local model"
-            self._summarize()
+            try:
+                self._summarize()
+                wrote_model = True
+            except Exception as e:
+                self._ledger("summary_fallback", error=str(e)[:300])
+        if not wrote_model:
+            self._store_summary(builtin)
 
     def _previous_inventory(self):
         dirs = sorted([d for d in self.runs_dir.iterdir() if d.is_dir() and d.name < (self.run_id or "") and (d / "inventory.json").is_file()], reverse=True)
@@ -854,9 +973,14 @@ class Backend:
         labels = llmmod.parse_model_json(text)
         if isinstance(labels.get("devices"), list):
             (self.run_dir / "labels.json").write_text(json.dumps(labels, indent=2), encoding="utf-8")
+        self._store_summary(text)
+        self._ledger("model_summary", seconds=round(self.clock() - t0, 1))
+
+    def _store_summary(self, text: str) -> None:
+        (self.run_dir / "summary.md").write_text(text, encoding="utf-8")
         with self.lock:
             self.summary = text
-        self._ledger("model_summary", seconds=round(self.clock() - t0, 1))
+            self.history.append({"role": "assistant", "content": text})
 
     def summarize(self) -> None:
         with self.lock:
@@ -944,12 +1068,17 @@ class Backend:
     def setup_checks(self) -> list[dict]:
         w2 = netinfo.webview2_present()
         return [
-            {"id": "nmap", "ok": bool(self.nmap), "label": "nmap", "detail": self.nmap or "not found", "link": "https://nmap.org/download.html"},
+            {"id": "nmap", "ok": bool(self.nmap), "label": "nmap",
+             "detail": self.nmap or "not installed. A full sweep needs nmap. Until then, Approve the address-cache card (fewer devices, no packets sent).",
+             "link": "https://nmap.org/download.html"},
             {"id": "npcap", "ok": self.npcap, "label": "Npcap (optional, better host discovery)",
-             "detail": "found" if self.npcap else "not found - using unprivileged connect-based scans (finds fewer hosts)", "link": "https://nmap.org/download.html"},
-            {"id": "webview2", "ok": w2 is not False, "label": "Edge WebView2", "detail": {True: "found", False: "not found", None: "unknown"}[w2],
+             "detail": "found" if self.npcap else "not installed. Home Castle does not bundle Npcap. Scans stay unprivileged and find fewer devices.",
+             "link": "https://nmap.org/download.html"},
+            {"id": "webview2", "ok": w2 is not False, "label": "Edge WebView2",
+             "detail": {True: "found", False: "not installed. The app window needs it. Install the Evergreen runtime, then restart. Windows 11 usually already has it.", None: "not checked on this system"}[w2],
              "link": "https://developer.microsoft.com/microsoft-edge/webview2/"},
-            {"id": "model", "ok": self.llm_mgr.client is not None, "label": "Local model", "detail": f"{self.llm_mgr.state}: {self.llm_mgr.message}", "link": None},
+            {"id": "model", "ok": self.llm_mgr.client is not None, "label": "Local model",
+             "detail": f"{self.llm_mgr.state}: {self.llm_mgr.message}", "link": None},
         ]
 
     def steps(self) -> list[dict]:
@@ -958,11 +1087,12 @@ class Backend:
             return "done" if ok else ("current" if cur else "todo")
         s = self.locked_net is not None
         return [
-            {"id": "setup", "label": "Setup", "status": st(bool(self.nmap), not self.nmap)},
-            {"id": "subnet", "label": "Confirm subnet", "status": st(s, bool(self.nmap) and not s)},
+            {"id": "setup", "label": "nmap installed" if self.nmap else "nmap missing (limited look available)", "status": "done" if self.nmap else "todo"},
+            {"id": "subnet", "label": "Confirm subnet", "status": st(s, not s)},
             {"id": "discovery", "label": "Find devices", "status": st("inventory_discovery" in self.done, s and "inventory_discovery" not in self.done)},
-            {"id": "ports", "label": "Common ports (optional)", "status": st("inventory_ports" in self.done, "inventory_discovery" in self.done and "inventory_ports" not in self.done)},
-            {"id": "summary", "label": "Model summary", "status": st(self.summary is not None, "inventory_discovery" in self.done and self.summary is None)},
+            {"id": "ports", "label": "Common ports (optional)" if self.nmap else "Common ports (needs nmap)",
+             "status": st("inventory_ports" in self.done, bool(self.nmap) and "inventory_discovery" in self.done and "inventory_ports" not in self.done)},
+            {"id": "summary", "label": "Summary", "status": st(self.summary is not None, "inventory_discovery" in self.done and self.summary is None)},
             {"id": "feedback", "label": "Feedback + zip", "status": st(self.last_zip is not None, self.summary is not None)},
         ]
 
@@ -1031,7 +1161,8 @@ class Backend:
         facts = {"nmap": self.nmap, "npcap": self.npcap, "model_state": self.llm_mgr.state, "model_message": self.llm_mgr.message,
                  "subnets_found": bool(self.candidates), "home_status": net["status"], "vpn": self._vpn(),
                  "disk_free_gb": round(free / 1e9, 1) if free is not None else None, "data_writable": writable,
-                 "loopback_only": getattr(self, "bound_host", "127.0.0.1") == "127.0.0.1"}
+                 "loopback_only": getattr(self, "bound_host", "127.0.0.1") == "127.0.0.1",
+                 "webview2": netinfo.webview2_present()}
         return errmod.self_check(facts)
 
     # ----- QoL actions -----
@@ -1087,6 +1218,19 @@ class Backend:
     def reminder_remove(self) -> dict:
         with self.lock:
             return self._make_proposal("remove_reminder", {}, "user").view(self.clock())
+
+    def model_practice(self) -> dict:
+        """Built-in offline model. No download and no GPU. The allowlist and Approve cards stay in force."""
+        fn = getattr(self.llm_mgr, "use_practice", None)
+        if fn is None:
+            self.llm_mgr.client = llmmod.StubClient()
+            self.llm_mgr.state = "ready"
+            self.llm_mgr.message = "practice mode (no real model, nothing downloaded)"
+            out = {"state": self.llm_mgr.state, "message": self.llm_mgr.message}
+        else:
+            out = fn()
+        self._ledger("practice_mode")
+        return out
 
     def model_restart(self) -> dict:
         fn = getattr(self.llm_mgr, "restart", None)
@@ -1215,9 +1359,13 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
                 return self._json(403, {"error": "bad origin"})
             if "application/json" not in (self.headers.get("Content-Type") or ""):
                 return self._json(415, {"error": "json only"})
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > 65536:
-                return self._json(413, {"error": "too large"})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self._json(400, {"error": "bad length"})
+            if n < 0 or n > 65536:
+                self.close_connection = True
+                return self._json(400 if n < 0 else 413, {"error": "bad length" if n < 0 else "too large"})
             try:
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if not isinstance(body, dict):
@@ -1283,6 +1431,8 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
                     return self._json(200, b.selfcheck())
                 if path == "/api/model/restart":
                     return self._json(200, b.model_restart())
+                if path == "/api/model/practice":
+                    return self._json(200, b.model_practice())
                 if path == "/api/reminder/propose":
                     return self._json(200, {"proposal": b.reminder_propose(body.get("every_days"), body.get("time"))})
                 if path == "/api/reminder/remove":

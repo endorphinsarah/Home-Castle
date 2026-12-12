@@ -35,7 +35,7 @@ DENY_NAMES = {
     # Defender
     "msmpeng.exe", "nissrv.exe", "mpdefendercoreservice.exe", "mpcmdrun.exe", "sgrmbroker.exe",
     # this app's own stack
-    "homehardening.exe", "llama-server.exe", "llama-server", "ollama.exe", "ollama app.exe", "ollama", "msedgewebview2.exe", "nvidia-smi.exe", "nvidia-smi",
+    "homecastle.exe", "homehardening.exe", "llama-server.exe", "llama-server", "ollama.exe", "ollama app.exe", "ollama", "msedgewebview2.exe", "nvidia-smi.exe", "nvidia-smi",
     # common AV / EDR
     "avp.exe", "ekrn.exe", "bdagent.exe", "vsserv.exe", "avgui.exe", "avastui.exe", "avastsvc.exe", "mbamservice.exe", "mbam.exe", "mcshield.exe",
     "mfemms.exe", "nortonsecurity.exe", "nsservice.exe", "csfalconservice.exe", "csagent.exe", "sentinelagent.exe", "sentinelservicehost.exe",

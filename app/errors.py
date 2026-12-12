@@ -15,8 +15,8 @@ class PolicyError(Exception):
 
 CATALOG: dict[str, dict] = {
     "no_nmap": {"title": "The scanning tool (nmap) is missing",
-                "message": "This app uses a free tool called nmap to look at your own network, and it is not installed yet.",
-                "next_step": "Install nmap from the official page, then restart this app.", "link": "https://nmap.org/download.html"},
+                "message": "A full network sweep needs nmap, and it is not installed. You can still approve an address-cache look, which only lists devices this PC has already talked to.",
+                "next_step": "Install nmap from the official page, then restart, for a full sweep. Or Approve the address-cache card for a limited list.", "link": "https://nmap.org/download.html"},
     "no_npcap": {"title": "Better scanning driver (Npcap) not installed",
                  "message": "Without Npcap the app can still look around, but it will find fewer devices.",
                  "next_step": "Optional: install Npcap from the official nmap installer, then restart this app.", "link": "https://nmap.org/download.html"},
@@ -49,7 +49,11 @@ CATALOG: dict[str, dict] = {
                   "next_step": "Free up some disk space (or pick a smaller model), then approve the download again."},
     "llama_missing": {"title": "The model engine (llama-server) is missing",
                       "message": "The app could not find llama-server next to it.",
-                      "next_step": "Reinstall the app, or switch to Ollama with --backend ollama."},
+                      "next_step": "Press Practice offline (no download) on the Model setup card, or install llama-server and restart."},
+    "no_webview2": {"title": "The app window runtime (WebView2) is missing",
+                    "message": "Windows needs Microsoft Edge WebView2 to show this window. Windows 11 usually already has it.",
+                    "next_step": "Install the WebView2 Evergreen runtime from Microsoft, then start Home Castle again.",
+                    "link": "https://developer.microsoft.com/microsoft-edge/webview2/"},
     "uac_declined": {"title": "Administrator permission was not given",
                      "message": "Windows asked for permission and it was not granted, so nothing ran.",
                      "next_step": "Try again without ticking Run as administrator, or approve the Windows prompt."},
@@ -76,6 +80,7 @@ PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), c) for p, c in [
     (r"not enough free disk", "disk_full"),
     (r"sha-256|checksum|fingerprint", "model_hash"),
     (r"llama-server not found", "llama_missing"),
+    (r"webview2", "no_webview2"),
     (r"administrator permission was not granted", "uac_declined"),
     (r"nmap exited with code", "nmap_failed"),
     (r"not downloaded|model file is missing|no model chosen", "model_missing"),
@@ -95,7 +100,7 @@ def classify(text) -> str:
 def details_text(code: str, raw: str, app_version: str = "poc") -> str:
     """What the Copy details button copies. No tokens, no scan data, no MAC addresses."""
     raw = re.sub(r"(?i)\b([0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2})[:-][0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2}\b", r"\1:xx:xx:xx", str(raw or ""))
-    return "\n".join([f"Home Hardening {app_version}", f"time: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
+    return "\n".join([f"Home Castle {app_version}", f"time: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
                       f"system: {platform.system()} {platform.release()}", f"code: {code}", f"message: {raw[:800]}"])
 
 
@@ -133,6 +138,10 @@ def self_check(f: dict) -> dict:
     add("disk", "ok" if free is None or free >= 2 else "bad", "Free disk space", "Enough space.", "disk_full", f"{free} GB free" if free is not None else "")
     add("data", "ok" if f.get("data_writable", True) else "bad", "Can save results", "Results folder is writable.", "unknown")
     add("local_only", "ok" if f.get("loopback_only", True) else "bad", "App only talks to this PC", "Local server is bound to 127.0.0.1 only.", "unknown")
+    if f.get("webview2") is True:
+        add("webview2", "ok", "App window runtime (WebView2)", "Found.")
+    elif f.get("webview2") is False:
+        add("webview2", "bad", "App window runtime (WebView2)", "Found.", "no_webview2")
     worst = "bad" if any(r["level"] == "bad" for r in rows) else ("warn" if any(r["level"] == "warn" for r in rows) else "ok")
     summary = {"ok": "Everything looks good.", "warn": "Works, with a few things you may want to fix.", "bad": "Something needs fixing before you can scan."}[worst]
     first = next((r for r in rows if r["level"] == "bad"), None) or next((r for r in rows if r["level"] == "warn"), None)

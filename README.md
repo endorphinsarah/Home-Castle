@@ -40,7 +40,7 @@ flowchart TD
   classDef model fill:#ede7f6,stroke:#4527a0,color:#000
   classDef stop fill:#fde2e2,stroke:#b71c1c,color:#000
 
-  L0(["Double-click HomeHardening.exe<br/>or: python main.py"]):::step
+  L0(["Double-click HomeCastle.exe<br/>or: python main.py"]):::step
   L1["App starts local server on 127.0.0.1<br/>random port + secret token"]:::step
   L2["Start llama-server on 127.0.0.1<br/>random port + API key<br/>(or use Ollama)"]:::model
   M{{"Chosen model file present<br/>and SHA-256 OK?"}}
@@ -101,9 +101,10 @@ Yellow boxes are approval steps where the app waits for you.
 
 **Early proof of concept.** Right now only **stage 1 (find your devices)** is built, plus a basic "what changed" comparison for stage 6. Stages 2 to 5 are designed but not built, and the stage tracker shows them locked.
 
-- There is **no exe or installer release yet.** For now the app runs from Python (see below). The packaging scripts are written but have not been built or tested on Windows.
+- GitHub Actions builds `HomeCastle-alpha-win64.zip` on Windows (see `.github/workflows/windows-alpha.yml`). That build has not been tried on a home PC yet. You can also run from Python (see below).
+- Click-by-click test steps: [docs/ALPHA-TESTING.md](docs/ALPHA-TESTING.md). What was reviewed and fixed for this alpha: [docs/REVIEW-alpha.md](docs/REVIEW-alpha.md).
 - The app was developed and tested on Linux with simulated data. **The Windows-only parts have not been tested on a real Windows PC yet**: the app window, the admin prompt for scans, Wi-Fi name and VPN detection, closing programs, GPU detection, the reminder task, and building the exe.
-- The app window still shows its working name, "Home Hardening", until the Home Castle branding is applied.
+- The window title, exe (`HomeCastle.exe`) and data folder (`%LOCALAPPDATA%\HomeCastle`) use the name Home Castle.
 - Planned, not built yet: the castle-building progress character, the network map view, a home security score, router-specific fix guides, and the separate hardware-aware installer program (hardware detection and model choice currently happen inside the app on first run).
 
 ## Defensive use only
@@ -137,7 +138,7 @@ python main.py                   # real local model via llama-server
 
 Before a real run you need [Nmap](https://nmap.org/download.html) and, for the local model, llama.cpp's `llama-server` (or Ollama with `--backend ollama`). See [docs/POC_README.md](docs/POC_README.md) for the full setup, safety rules and known limits.
 
-In a source checkout, run data (`runs/`, `models/`, `results/`, `logs/`) is written to the repository root. A packaged exe uses `%LOCALAPPDATA%\HomeHardening\`.
+In a source checkout, run data (`runs/`, `models/`, `results/`, `logs/`) is written to the repository root. A packaged exe uses `%LOCALAPPDATA%\HomeCastle\`.
 
 ### Tests
 

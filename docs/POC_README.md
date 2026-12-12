@@ -1,4 +1,4 @@
-# Home Hardening PoC: double-click app, Stage 1 inventory only
+# Home Castle PoC: double-click app, Stage 1 inventory only
 
 What it is: a small Windows app. A window opens with a chat on the left and cards on the right. A local model (on this PC, never online) explains what it sees. **The model cannot run anything.** It can only suggest a step by name. The app shows you the exact command, and **only your click on Approve runs it.**
 
@@ -17,7 +17,7 @@ flowchart TD
   classDef model fill:#ede7f6,stroke:#4527a0,color:#000
   classDef stop fill:#fde2e2,stroke:#b71c1c,color:#000
 
-  L0(["Double-click HomeHardening.exe<br/>or: python main.py"]):::step
+  L0(["Double-click HomeCastle.exe<br/>or: python main.py"]):::step
   L1["App starts local server on 127.0.0.1<br/>random port + secret token"]:::step
   L2["Start llama-server on 127.0.0.1<br/>random port + API key<br/>(or use Ollama)"]:::model
   M{{"Model file present<br/>and SHA-256 OK?"}}
@@ -132,7 +132,7 @@ Nothing else is needed. Close the window to stop everything.
 
 ## Where results go
 
-Dev run: `poc\runs\<timestamp>\`. Packaged exe: `%LOCALAPPDATA%\HomeHardening\runs\<timestamp>\`.
+Dev run: `poc\runs\<timestamp>\`. Packaged exe: `%LOCALAPPDATA%\HomeCastle\runs\<timestamp>\`.
 
 ```
 runs/20261212-031500/
@@ -184,7 +184,7 @@ poc/
     tests/                   pytest suite (+ ui_smoke.js, run by test_ui_smoke.py, needs node)
     requirements.txt  requirements-dev.txt
   build/
-    homehardening.spec       PyInstaller onedir
+    homecastle.spec       PyInstaller onedir
     installer.iss            Inno Setup skeleton (per-user, no admin)
     BUILD.md
   legacy-ps/                 first PowerShell PoC (works, tested offline; superseded)

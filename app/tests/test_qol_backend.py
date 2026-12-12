@@ -101,7 +101,7 @@ def test_public_range_refusal_is_surfaced_as_friendly_message(http):
     st, _, out = call(s, "POST", "/api/subnet", {"index": 0, "typed": "8.8.8.0/24"}, H)
     j = json.loads(out)
     assert st == 400 and j["friendly"]["code"] == "out_of_scope" and "never" not in j["friendly"]["message"].lower().split()[0:1]
-    assert "refuses everything else" in j["friendly"]["message"] and j["friendly"]["details"].startswith("Home Hardening")
+    assert "refuses everything else" in j["friendly"]["message"] and j["friendly"]["details"].startswith("Home Castle")
     assert b.locked_net is None and b.ex.calls == []
 
 
@@ -414,20 +414,20 @@ def test_reminder_needs_approval_runs_exact_schtasks_and_turns_on(make, tmp_path
     b = make(setup_runner=lambda argv, **k: ran.append(argv) or CP())
     assert b.settings.view()["reminder"]["enabled"] is False
     prop = b.reminder_propose(14, "18:30")
-    assert prop["command"].startswith("schtasks /Create /TN HomeHardening-Reminder /XML") and "every 14 days at 18:30" in prop["plain"] and "never scans" in prop["plain"]
-    xml = tmp_path / "reminder" / "HomeHardening-Reminder.xml"
+    assert prop["command"].startswith("schtasks /Create /TN HomeCastle-Reminder /XML") and "every 14 days at 18:30" in prop["plain"] and "never scans" in prop["plain"]
+    xml = tmp_path / "reminder" / "HomeCastle-Reminder.xml"
     raw = xml.read_bytes()
     assert raw[:2] in (b"\xff\xfe", b"\xfe\xff") and "--remind" in raw.decode("utf-16") and "nmap" not in raw.decode("utf-16").lower()
     assert ran == [] and b.settings.view()["reminder"]["enabled"] is False        # nothing yet
     b.approve(prop["id"])
     wait_job(b)
-    assert ran == [["schtasks", "/Create", "/TN", "HomeHardening-Reminder", "/XML", str(xml), "/F"]]
+    assert ran == [["schtasks", "/Create", "/TN", "HomeCastle-Reminder", "/XML", str(xml), "/F"]]
     assert b.settings.view()["reminder"] == {"enabled": True, "every_days": 14, "time": "18:30"}
     rem = b.reminder_remove()
-    assert rem["command"] == "schtasks /Delete /TN HomeHardening-Reminder /F"
+    assert rem["command"] == "schtasks /Delete /TN HomeCastle-Reminder /F"
     b.approve(rem["id"])
     wait_job(b)
-    assert ran[-1] == ["schtasks", "/Delete", "/TN", "HomeHardening-Reminder", "/F"] and b.settings.view()["reminder"]["enabled"] is False
+    assert ran[-1] == ["schtasks", "/Delete", "/TN", "HomeCastle-Reminder", "/F"] and b.settings.view()["reminder"]["enabled"] is False
 
 
 def test_declined_reminder_changes_nothing_and_bad_values_refused(make, tmp_path):
