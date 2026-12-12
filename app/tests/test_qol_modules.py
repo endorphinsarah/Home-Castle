@@ -343,7 +343,10 @@ def test_single_instance_lock(tmp_path):
     a, b = InstanceLock(tmp_path / "app.lock"), InstanceLock(tmp_path / "app.lock")
     assert a.acquire() is True
     assert b.acquire() is False
-    assert (tmp_path / "app.lock").read_text() == str(os.getpid())
+    # Windows locks are mandatory, so another open cannot read the locked bytes.
+    if sys.platform != "win32":
+        assert (tmp_path / "app.lock").read_text(encoding="utf-8") == str(os.getpid())
     a.release()
+    assert (tmp_path / "app.lock").read_text(encoding="utf-8") == str(os.getpid())
     assert b.acquire() is True
     b.release()

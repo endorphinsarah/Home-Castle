@@ -14,15 +14,14 @@ class InstanceLock:
 
     def acquire(self) -> bool:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fh = open(self.path, "a+")
+        # Binary, not append: on Windows "a+" writes ignore the seek and land at the end.
+        # A zero-length file cannot be locked with msvcrt, so seed one byte first.
+        if not self.path.exists() or self.path.stat().st_size < 1:
+            self.path.write_bytes(b"\0")
+        fh = open(self.path, "r+b")
         try:
             if sys.platform == "win32":
                 import msvcrt
-                # Locking a zero-length file fails on Windows, and the app would then say it is already open.
-                fh.seek(0, os.SEEK_END)
-                if fh.tell() < 1:
-                    fh.write("\0")
-                    fh.flush()
                 fh.seek(0)
                 msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
             else:
@@ -31,7 +30,7 @@ class InstanceLock:
         except OSError:
             fh.close()
             return False
-        pid = str(os.getpid())
+        pid = str(os.getpid()).encode("ascii")
         fh.seek(0)
         fh.write(pid)
         fh.truncate()

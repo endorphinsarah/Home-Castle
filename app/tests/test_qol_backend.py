@@ -315,9 +315,9 @@ def test_history_report_audit_endpoints(http, tmp_path):
     assert op["findings"] and op["inventory"]["devices"][0]["icon"] and "headline" in op["changes"]
     assert call(s, "POST", "/api/history/open", {"run_id": "../../etc"}, H)[0] == 400
     rep = json.loads(call(s, "POST", "/api/report", {"mask": False}, H)[2])
-    assert rep["path"].endswith("report.html") and "<table>" in open(rep["path"]).read()
+    assert rep["path"].endswith("report.html") and "<table>" in open(rep["path"], encoding="utf-8").read()
     mrep = json.loads(call(s, "POST", "/api/report", {"mask": True}, H)[2])
-    masked = open(mrep["path"]).read()
+    masked = open(mrep["path"], encoding="utf-8").read()
     assert mrep["path"].endswith("report-masked.html") and "aa:bb:cc:00:00:01" not in masked and "aa:bb:cc:xx:xx:xx" in masked
     assert call(s, "POST", "/api/report", {"run_id": "20990101-000000"}, H)[0] == 400
     assert json.loads(call(s, "POST", "/api/history", {}, H)[2])["runs"][0]["has_report"] is True
