@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Finding",
+  "type": "object",
+  "required": [
+    "id",
+    "check",
+    "severity",
+    "title",
+    "what_it_means",
+    "technical",
+    "fix_hint",
+    "simple",
+    "device_ip",
+    "device_mac",
+    "port",
+    "proto",
+    "verifiable",
+    "status",
+    "verified_at"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:@-]+$"
+    },
+    "check": {
+      "type": "string"
+    },
+    "severity": {
+      "enum": [
+        "high",
+        "medium",
+        "low",
+        "info"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "what_it_means": {
+      "type": "string",
+      "description": "Plain-language 'what this means at home'. Shown by default."
+    },
+    "technical": {
+      "type": "string",
+      "description": "Exact evidence. Shown only under 'Show technical details'."
+    },
+    "fix_hint": {
+      "type": "string",
+      "description": "Advice text only. The app never applies fixes."
+    },
+    "simple": {
+      "type": "string",
+      "description": "Even simpler fallback used by 'Explain more simply' when the model is unavailable."
+    },
+    "device_ip": {
+      "type": "string"
+    },
+    "device_mac": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "port": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "proto": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "verifiable": {
+      "type": "boolean",
+      "description": "True when 'Verify this fix' can re-run one single check (one host, one port) behind an approval card."
+    },
+    "status": {
+      "enum": [
+        "open",
+        "still_open",
+        "verified_closed",
+        "unverified"
+      ]
+    },
+    "verified_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false
+}
