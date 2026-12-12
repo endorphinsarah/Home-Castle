@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Models
+models/
+*.gguf
+
+# Run output and logs
+runs/
+results/
+logs/
+*.log
+*.jsonl
+
+# Local user data written by the app
+config.json
+known-devices.json
+settings.json
+devices.json
+home-network.json
+
+# Packaging output
+packaging/build/
+packaging/dist/
+packaging/dist-installer/
+packaging/vendor/
+dist/
+build/
+
+# Local runtime
+app/llama/
+llama/
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
