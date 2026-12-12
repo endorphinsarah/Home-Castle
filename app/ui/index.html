@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home Hardening</title>
+<style>
+  :root { --bg:#12151a; --panel:#1b2028; --line:#2c3440; --txt:#e6e9ee; --mut:#9aa5b4; --ok:#3fb27f; --warn:#e0a526; --bad:#e05252; --acc:#4c9aff; --btn:#06121f; --user:#27406b; --note:#3a2f12; --notetxt:#f3d98a; --pre:#0c0f13; }
+  :root[data-theme="light"] { --bg:#f4f6f9; --panel:#ffffff; --line:#cfd6df; --txt:#18202a; --mut:#566273; --ok:#1f8a5b; --warn:#9a6a00; --bad:#c0392b; --acc:#1565c0; --btn:#ffffff; --user:#d9e8ff; --note:#fff4cf; --notetxt:#5c4500; --pre:#eef1f5; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:1rem/1.45 "Segoe UI",system-ui,sans-serif; display:flex; flex-direction:column; height:100vh; }
+  header { padding:8px 16px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:1.05rem; margin:0; font-weight:600; }
+  #statusbar { display:flex; gap:6px; flex-wrap:wrap; flex:1; }
+  .pill { font-size:.8rem; padding:2px 8px; border-radius:10px; background:var(--panel); border:1px solid var(--line); color:var(--mut); display:inline-flex; gap:6px; align-items:center; }
+  .pill.bad { color:var(--bad); border-color:var(--bad); } .pill.warnpill { color:var(--warn); border-color:var(--warn); }
+  .dot { width:10px; height:10px; border-radius:50%; display:inline-block; background:var(--mut); }
+  .dot.green { background:var(--ok); } .dot.amber { background:var(--warn); } .dot.red { background:var(--bad); }
+  nav { display:flex; gap:10px; font-size:.85rem; } nav a { color:var(--acc); cursor:pointer; text-decoration:underline; background:none; border:0; padding:0; font:inherit; }
+  #stages { display:flex; gap:6px; padding:8px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .stage { padding:5px 10px; border-radius:6px; border:1px solid var(--line); background:var(--panel); font-size:.82rem; color:var(--mut); }
+  .stage.done { color:var(--ok); border-color:var(--ok); }
+  .stage.current { color:var(--txt); border-color:var(--acc); box-shadow:0 0 0 1px var(--acc); }
+  .stage.locked { opacity:.6; }
+  .arrow { color:var(--mut); align-self:center; }
+  main { flex:1; display:grid; grid-template-columns: 1fr 380px; min-height:0; }
+  #left { display:flex; flex-direction:column; min-height:0; border-right:1px solid var(--line); }
+  #chat { flex:1; overflow:auto; padding:16px; }
+  .msg { max-width:80%; margin:0 0 10px; padding:8px 12px; border-radius:10px; white-space:pre-wrap; word-wrap:break-word; }
+  .msg.user { background:var(--user); margin-left:auto; }
+  .msg.assistant { background:var(--panel); border:1px solid var(--line); }
+  .msg.note { background:var(--note); border:1px solid var(--warn); color:var(--notetxt); font-size:.85rem; }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 12px; }
+  .chip { background:transparent; color:var(--acc); border:1px solid var(--acc); border-radius:16px; padding:5px 12px; font-weight:500; }
+  #composer { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); }
+  input[type=text], input[type=number], select { background:var(--panel); border:1px solid var(--line); color:var(--txt); padding:7px 9px; border-radius:6px; font:inherit; }
+  #msg { flex:1; }
+  .card input[type=text], .card select { width:100%; margin-top:6px; }
+  button { background:var(--acc); color:var(--btn); border:0; padding:7px 13px; border-radius:6px; font:inherit; font-weight:600; cursor:pointer; }
+  button.secondary { background:var(--panel); color:var(--txt); border:1px solid var(--line); }
+  button.danger { background:var(--bad); color:#fff; }
+  button.tiny { padding:1px 8px; font-size:.75rem; }
+  button:disabled { opacity:.45; cursor:default; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  #right { overflow:auto; padding:14px; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .card.hidden, .hidden { display:none; }
+  .card h2, .panel h2 { margin:0 0 8px; font-size:.82rem; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); }
+  .approval { border-color:var(--warn); } .approval h2 { color:var(--warn); }
+  .info { border-color:var(--acc); } .errorcard { border-color:var(--bad); } .errorcard h2 { color:var(--bad); } .spot { border-color:var(--warn); }
+  .big { font-weight:600; margin-bottom:4px; }
+  code, pre { font-family:Consolas,monospace; font-size:.8rem; }
+  pre { background:var(--pre); border:1px solid var(--line); border-radius:6px; padding:8px; white-space:pre-wrap; word-break:break-all; margin:6px 0; }
+  .row { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; align-items:center; } .row.between { justify-content:space-between; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .mut { color:var(--mut); font-size:.85rem; }
+  a { color:var(--acc); }
+  table { width:100%; border-collapse:collapse; font-size:.8rem; }
+  td, th { text-align:left; padding:3px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
+  #summary { white-space:pre-wrap; font-size:.85rem; max-height:260px; overflow:auto; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:6px; } .bar > div { height:100%; background:var(--acc); width:0; }
+  details.tech { margin-top:8px; border-top:1px dashed var(--line); padding-top:4px; } details.tech summary { cursor:pointer; color:var(--mut); font-size:.8rem; }
+  .finding { border-left:4px solid var(--mut); padding:4px 10px; margin:8px 0; background:var(--bg); border-radius:0 6px 6px 0; }
+  .finding.high { border-color:var(--bad); } .finding.medium { border-color:var(--warn); } .finding.low { border-color:var(--acc); }
+  .tag { font-size:.7rem; background:var(--line); padding:1px 7px; border-radius:8px; font-weight:500; }
+  .explain { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 8px; margin-top:6px; }
+  .dev { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; }
+  .list { margin:4px 0 10px 18px; padding:0; }
+  .overlay { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-start; justify-content:center; padding:40px 16px; overflow:auto; z-index:10; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; width:min(760px,100%); }
+  .aud { padding:3px 0; border-bottom:1px solid var(--line); font-size:.85rem; } .aud.refused { color:var(--bad); } .aud.you { color:var(--txt); }
+  .chk { padding:4px 0; border-bottom:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Home Hardening</h1>
+  <div id="statusbar" role="status" aria-live="polite"></div>
+  <nav aria-label="More">
+    <button class="linkbtn" id="lnkAbout" style="background:none;color:var(--acc);padding:0;text-decoration:underline">What this app does</button>
+    <button id="lnkHistory" style="background:none;color:var(--acc);padding:0;text-decoration:underline">History</button>
+    <button id="lnkAudit" style="background:none;color:var(--acc);padding:0;text-decoration:underline">Audit log</button>
+    <button id="lnkCheck" style="background:none;color:var(--acc);padding:0;text-decoration:underline">Is everything working?</button>
+    <button id="lnkSettings" style="background:none;color:var(--acc);padding:0;text-decoration:underline">Settings</button>
+  </nav>
+</header>
+<div id="stages" aria-label="Hardening stages"></div>
+<main>
+  <section id="left">
+    <div id="chat" aria-live="polite"></div>
+    <div id="composer">
+      <input type="text" id="msg" placeholder="Ask about your network, or say &quot;start&quot;..." autocomplete="off" aria-label="Message">
+      <button id="send">Send</button>
+      <button id="next" class="secondary" title="Ask the app (not the model) for the next allowed step">Next step</button>
+    </div>
+  </section>
+  <aside id="right">
+    <div class="card hidden" id="firstrun"></div>
+    <div class="card hidden" id="errorcard"></div>
+    <div class="card" id="approvals"></div>
+    <div class="card" id="job"></div>
+    <div class="card" id="modelcard"></div>
+    <div class="card" id="subnet"></div>
+    <div class="card hidden" id="spotlight"></div>
+    <div class="card hidden" id="findings"></div>
+    <div class="card hidden" id="changes"></div>
+    <div class="card" id="results"></div>
+    <div class="card" id="gpucard"></div>
+  </aside>
+</main>
+<div id="overlay" class="overlay hidden"></div>
+<script src="/app.js"><\/script>
+</body>
+</html>
