@@ -2,7 +2,8 @@
 
 Art, icons and images for Home Castle.
 
-- `concept/chibi-builder-concept.jpg`: concept art for the planned castle-building progress character, a cute chibi builder girl shown idle, hauling a block, straining, celebrating and shrugging after an oops.
+- `celebration.png`: the approved celebration pose, a chibi girl jumping beside a finished pastel tower. Used as the README hero. Not shown inside the app yet.
+- `concept/chibi-builder-concept.jpg`: concept art for the planned castle-building progress character, a cute chibi builder girl shown idle, hauling a block, straining, celebrating and shrugging after an oops. Shown lower on the README as "Meet your builder."
 
 ## Planned: chibi builder poses
 

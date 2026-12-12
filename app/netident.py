@@ -51,7 +51,7 @@ def vpn_active(run=subprocess.run) -> list[str]:
         return []
     try:
         ps = "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.InterfaceDescription }"
-        out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=15, shell=False).stdout
+        out = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=15, shell=False).stdout
         return vpn_names(out.splitlines())
     except Exception:
         return []

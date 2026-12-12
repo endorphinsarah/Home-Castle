@@ -121,6 +121,41 @@ def build_inventory(run_id, cidr, discovery, ports, arp, local_ips, known, previ
             "port_data_present": bool(ports), "device_count": len(out), "devices": out}
 
 
+def plain_summary(inv: dict, diff: dict | None, limited: bool = False) -> str:
+    """Readable Stage 1 summary that does not need the model. Shown in chat and saved as summary.md."""
+    devices = inv.get("devices") or []
+    n = len(devices)
+    subnet = inv.get("subnet") or "your network"
+    lines = [f"I found {n} device{'s' if n != 1 else ''} on {subnet}."]
+    if limited:
+        lines.append("nmap is not installed, so this is only the address cache on this PC: devices this PC has talked to recently. No packets were sent. Install nmap from the official site for a full look.")
+    if n == 0:
+        lines.append("Nothing showed up. Install nmap and run the sweep, or use a device so this PC contacts it, then try again.")
+    else:
+        lines.append("Devices:")
+        for d in devices[:40]:
+            bits = [d.get("ip") or "?"]
+            if d.get("is_this_pc"):
+                bits.append("this PC")
+            label = d.get("label") or d.get("hostname") or d.get("vendor")
+            if label:
+                bits.append(str(label))
+            if d.get("status") == "arp_cache_only":
+                bits.append("seen in the address cache")
+            ports = d.get("open_ports") or []
+            if ports:
+                bits.append("open ports " + ", ".join(str(p.get("port")) for p in ports[:8]))
+            lines.append("- " + " - ".join(bits))
+        if n > 40:
+            lines.append(f"- and {n - 40} more")
+    if diff and diff.get("has_previous"):
+        lines.append(f"Since the last run: {len(diff.get('new') or [])} new, {len(diff.get('missing') or [])} missing.")
+    else:
+        lines.append("This is the first run, so there is nothing earlier to compare.")
+    lines.append("Nothing on your router or devices was changed.")
+    return "\n".join(lines)
+
+
 def diff_inventory(cur, prev):
     if not prev:
         return {"has_previous": False, "previous_run_id": None, "new": [], "missing": [], "port_changes": [], "ip_changes": []}

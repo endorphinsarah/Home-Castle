@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-TASK_NAME = "HomeHardening-Reminder"
+TASK_NAME = "HomeCastle-Reminder"
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -26,7 +26,7 @@ def build_task_xml(command: str, arguments: str, every_days: int, time_hhmm: str
     start = start or dt.date.today()
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Home Hardening: a gentle reminder to re-check your home network. It only shows a message and never scans.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Home Castle: a gentle reminder to re-check your home network. It only shows a message and never scans.</Description></RegistrationInfo>
   <Triggers><CalendarTrigger><StartBoundary>{start.isoformat()}T{time_hhmm}:00</StartBoundary><Enabled>true</Enabled><ScheduleByDay><DaysInterval>{every_days}</DaysInterval></ScheduleByDay></CalendarTrigger></Triggers>
   <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT5M</ExecutionTimeLimit><Enabled>true</Enabled></Settings>
