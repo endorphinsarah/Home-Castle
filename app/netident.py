@@ -9,9 +9,10 @@ import datetime as dt
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
+
+import winproc
 
 IS_WIN = sys.platform == "win32"
 VPN_WORDS = re.compile(r"vpn|wireguard|wintun|tap-windows|openvpn|nordlynx|tailscale|zerotier|proton|mullvad|expressvpn|anyconnect|globalprotect|fortinet|pulse secure|surfshark|windscribe", re.I)
@@ -32,7 +33,7 @@ def parse_netsh_ssid(text: str) -> str | None:
     return ssid if state in (None, "connected") else None
 
 
-def current_ssid(run=subprocess.run) -> str | None:
+def current_ssid(run=winproc.run) -> str | None:
     if not IS_WIN:
         return None
     try:
@@ -46,12 +47,12 @@ def vpn_names(adapter_lines: list[str]) -> list[str]:
     return [a.strip() for a in adapter_lines if a and VPN_WORDS.search(a)]
 
 
-def vpn_active(run=subprocess.run) -> list[str]:
+def vpn_active(run=winproc.run) -> list[str]:
     if not IS_WIN:
         return []
     try:
         ps = "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.InterfaceDescription }"
-        out = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=15, shell=False).stdout
+        out = run(winproc.powershell_argv(ps), capture_output=True, text=True, timeout=15, shell=False).stdout
         return vpn_names(out.splitlines())
     except Exception:
         return []

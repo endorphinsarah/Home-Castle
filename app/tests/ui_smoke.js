@@ -47,6 +47,8 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
   // 1. fresh start: first-run card, theme, text scale, status bar, stages, starter chips
   let { sb, ids, root } = await load(() => {});
   assert(ids.firstrun.className.includes("info") && /DOES/.test(txt(ids.firstrun)) && /NEVER/.test(txt(ids.firstrun)) && btn(ids.firstrun, "Got it"), "first-run card");
+  assert(/Looks at the devices/.test(txt(ids.firstrun)) && /Scans the internet/.test(txt(ids.firstrun)), "about lists use subject-verb agreement");
+  assert(!/\bScan the internet/.test(txt(ids.firstrun)) && !/\bLook at the devices/.test(txt(ids.firstrun)), "about lists must not use bare infinitives");
   assert.strictEqual(root.attrs["data-theme"], "dark"); assert.strictEqual(root.style.fontSize, "18px");
   const bar = txt(ids.statusbar);
   for (const w of ["Model ready", "nmap \u2713", "basic mode", "HomeWifi", "home \u2713", "Offline mode"]) assert(bar.includes(w), "status bar lacks " + w + ": " + bar);

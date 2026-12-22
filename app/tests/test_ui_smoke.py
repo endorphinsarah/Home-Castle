@@ -1,14 +1,16 @@
 """Runs the node-based UI smoke test (fake DOM, no browser). Skipped if node is not installed."""
-import shutil, subprocess
+import shutil
 from pathlib import Path
 import pytest
+
+import winproc
 
 HERE = Path(__file__).resolve().parent
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_ui_smoke_runs_against_fake_dom():
-    r = subprocess.run(["node", str(HERE / "ui_smoke.js"), str(HERE.parent / "ui" / "app.js")], capture_output=True, text=True, timeout=60)
+    r = winproc.run(["node", str(HERE / "ui_smoke.js"), str(HERE.parent / "ui" / "app.js")], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and "SMOKE OK" in r.stdout, r.stdout + r.stderr
 
 
@@ -24,5 +26,5 @@ def test_ui_has_no_html_injection_apis():
 def test_frontend_js_parses():
     ui = HERE.parent / "ui"
     for name in ("app.js", "boot.js"):
-        r = subprocess.run(["node", "--check", str(ui / name)], capture_output=True, text=True, timeout=30)
+        r = winproc.run(["node", "--check", str(ui / name)], capture_output=True, text=True, timeout=30)
         assert r.returncode == 0, name + " " + r.stderr

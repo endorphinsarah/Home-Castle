@@ -22,6 +22,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import winproc
+
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -288,7 +290,7 @@ class LlamaServer:
 
     def start(self, log_dir: Path) -> None:
         try:
-            help_text = subprocess.run([self.binary, "--help"], capture_output=True, text=True, timeout=30, shell=False).stdout
+            help_text = winproc.run([self.binary, "--help"], capture_output=True, text=True, timeout=30, shell=False).stdout
         except Exception:
             help_text = ""
         args = self.build_args(help_text)
@@ -297,13 +299,10 @@ class LlamaServer:
         self.log_path = log_dir / "llama-server.log"
         # Unbuffered so the log is readable while the server is still starting (a block-buffered handle stays empty).
         logf = open(self.log_path, "ab", buffering=0)
-        flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
         env = dict(os.environ, DO_NOT_TRACK="1", HF_HUB_DISABLE_TELEMETRY="1")
         try:
             popen_kwargs = {"stdout": logf, "stderr": logf, "shell": False, "env": env}
-            if sys.platform == "win32":
-                popen_kwargs["creationflags"] = flags
-            self.proc = subprocess.Popen(args, **popen_kwargs)
+            self.proc = winproc.Popen(args, **popen_kwargs)
         finally:
             logf.close()
         if sys.platform == "win32":
@@ -344,7 +343,7 @@ class LlamaServer:
                 except Exception:
                     job = None
             if job is None and sys.platform == "win32":
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=20, shell=False)
+                winproc.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=20, shell=False)
             elif job is None:
                 p.terminate()
             try:
@@ -540,7 +539,7 @@ class LLMManager:
         """Hardware + recommended model + reason + alternatives, for the setup card."""
         import hardware
         import select_model
-        if self._plan_cache and not refresh and time.time() - self._plan_cache[0] < 20:
+        if self._plan_cache and not refresh and time.time() - self._plan_cache[0] < 60:
             return self._plan_cache[1]
         hw = (self._hw or hardware.detect)(self._models_dir())
         sel = select_model.select(self.manifest, hw.get("best_gpu"), hw["ram"]["total_mb"], hw.get("free_disk_bytes"))

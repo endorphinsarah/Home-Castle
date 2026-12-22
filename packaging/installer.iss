@@ -4,7 +4,7 @@
 #define MyAppName "Home Castle"
 ; Fallback version for local builds. CI passes /DMyAppVersion from app/main.py APP_VERSION.
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.1"
+  #define MyAppVersion "0.1.2"
 #endif
 #define MyAppExe "HomeCastle.exe"
 
@@ -26,6 +26,9 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExe}
+; Close a running HomeCastle.exe during install/uninstall so files are not locked.
+CloseApplications=force
+AppMutex=HomeCastleAppMutex
 
 [Files]
 Source: "dist\HomeCastle\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion createallsubdirs
@@ -61,4 +64,32 @@ begin
     MsgBox('Microsoft Edge WebView2 Runtime was not found. Windows 11 normally has it. ' +
            'If the app window stays blank, install it from https://developer.microsoft.com/microsoft-edge/webview2/',
            mbInformation, MB_OK);
+end;
+
+procedure MakeUninstallQuiet();
+var
+  UninstallKey, UninstallString, QuietFlags: String;
+begin
+  { Per-user install: Apps & Features reads the HKCU uninstall key. }
+  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1';
+  QuietFlags := ' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART';
+  if not RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString) then
+    RaiseException('Could not read the Home Castle uninstall command.');
+  if Pos('/VERYSILENT', Uppercase(UninstallString)) = 0 then
+    UninstallString := UninstallString + QuietFlags;
+  if not RegWriteStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString) then
+    RaiseException('Could not save the quiet uninstall command.');
+  if not RegWriteStringValue(HKCU, UninstallKey, 'QuietUninstallString', UninstallString) then
+    RaiseException('Could not save the quiet uninstall command for Windows Settings.');
+  if (not RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString)) or
+     (Pos('/VERYSILENT', Uppercase(UninstallString)) = 0) or
+     (Pos('/SUPPRESSMSGBOXES', Uppercase(UninstallString)) = 0) or
+     (Pos('/NORESTART', Uppercase(UninstallString)) = 0) then
+    RaiseException('Quiet uninstall flags were not stored.');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    MakeUninstallQuiet();
 end;

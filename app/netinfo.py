@@ -6,8 +6,9 @@ import os
 import platform
 import shutil
 import socket
-import subprocess
 import sys
+
+import winproc
 
 IS_WIN = sys.platform == "win32"
 
@@ -18,12 +19,12 @@ _PS_SUBNETS = (
 )
 
 
-def detect_subnets(run=subprocess.run) -> list[dict]:
+def detect_subnets(run=winproc.run) -> list[dict]:
     """Active adapters with an IPv4 default gateway. Fixed command, no user input. Windows only (else [])."""
     if not IS_WIN:
         return []
     try:
-        cp = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PS_SUBNETS],
+        cp = run(winproc.powershell_argv(_PS_SUBNETS),
                  capture_output=True, text=True, timeout=30, shell=False)
         data = json.loads(cp.stdout or "[]")
     except Exception as e:
@@ -53,7 +54,7 @@ def detect_subnets(run=subprocess.run) -> list[dict]:
     return out
 
 
-def read_arp_text(run=subprocess.run) -> str:
+def read_arp_text(run=winproc.run) -> str:
     try:
         return run(["arp", "-a"], capture_output=True, text=True, timeout=15, shell=False).stdout
     except Exception:
@@ -155,7 +156,7 @@ def is_admin() -> bool:
         return False
 
 
-def hardware_info(run=subprocess.run) -> dict:
+def hardware_info(run=winproc.run) -> dict:
     info = {"os": platform.platform(), "python": platform.python_version(), "cpu": platform.processor() or None, "ram_gb": None, "gpus": []}
     try:
         if IS_WIN:

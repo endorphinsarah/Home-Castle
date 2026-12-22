@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import re
 import shutil
-import subprocess
 import sys
+import time
+
+import winproc
 
 MiB = 2**20
 IS_WIN = sys.platform == "win32"
@@ -48,7 +50,7 @@ def find_nvidia_smi() -> str | None:
     return None
 
 
-def gpus_from_nvidia_smi(run=subprocess.run) -> list[dict]:
+def gpus_from_nvidia_smi(run=winproc.run) -> list[dict]:
     smi = find_nvidia_smi()
     if not smi:
         return []
@@ -151,15 +153,35 @@ def free_disk_bytes(path) -> int | None:
         return None
 
 
-def detect(models_dir=".", run=subprocess.run, registry=registry_reader) -> dict:
+_DETECT_CACHE: dict = {"t": 0.0, "key": None, "value": None}
+DETECT_CACHE_TTL_S = 60.0
+
+
+def _best_gpu(gpus: list[dict]) -> dict | None:
+    """Pick the GPU with the most total VRAM. Ties keep the lower nvidia-smi index."""
+    if not gpus:
+        return None
+    return max(gpus, key=lambda g: (int(g.get("vram_total_mb") or 0), -int(g.get("index") or 0)))
+
+
+def detect(models_dir=".", run=winproc.run, registry=registry_reader, cache_ttl: float = DETECT_CACHE_TTL_S) -> dict:
+    use_cache = cache_ttl and run is winproc.run and registry is registry_reader
+    cache_key = str(models_dir)
+    if use_cache and _DETECT_CACHE["value"] is not None and _DETECT_CACHE["key"] == cache_key:
+        if time.monotonic() - _DETECT_CACHE["t"] < cache_ttl:
+            return _DETECT_CACHE["value"]
     gpus = gpus_from_nvidia_smi(run)
     method = "nvidia-smi" if gpus else None
     if not gpus and IS_WIN:
         gpus = gpus_from_registry(registry)
         method = "registry" if gpus else method
+    best = _best_gpu(gpus)
     try:
         import diaglog
-        best = max(gpus, key=lambda g: (g["vram_free_mb"] if g["vram_free_mb"] is not None else g["vram_total_mb"]), default=None)
+        for g in gpus:
+            diaglog.log("INFO", "gpu_detected", index=g.get("index"), gpu=g.get("name"),
+                        vram_total_mb=g.get("vram_total_mb"), vram_free_mb=g.get("vram_free_mb"),
+                        source=g.get("source"))
         diaglog.log("INFO", "hardware_detect", method=method or "none", gpu_count=len(gpus),
                     gpu=(best or {}).get("name"), vram_total_mb=(best or {}).get("vram_total_mb"),
                     ram_mb=ram_mb().get("total_mb"), free_disk_bytes=free_disk_bytes(models_dir))
@@ -167,5 +189,7 @@ def detect(models_dir=".", run=subprocess.run, registry=registry_reader) -> dict
             diaglog.log("WARN", "gpu_not_detected", detail="nvidia-smi and registry returned no GPU")
     except Exception:
         pass
-    best = max(gpus, key=lambda g: (g["vram_free_mb"] if g["vram_free_mb"] is not None else g["vram_total_mb"]), default=None)
-    return {"gpus": gpus, "best_gpu": best, "ram": ram_mb(), "free_disk_bytes": free_disk_bytes(models_dir)}
+    out = {"gpus": gpus, "best_gpu": best, "ram": ram_mb(), "free_disk_bytes": free_disk_bytes(models_dir)}
+    if use_cache:
+        _DETECT_CACHE.update(t=time.monotonic(), key=cache_key, value=out)
+    return out

@@ -46,6 +46,7 @@ hidden = [
     "auditlog",
     "reminder",
     "single_instance",
+    "winproc",
     "diaglog",
     "chips",
     "inventory",
