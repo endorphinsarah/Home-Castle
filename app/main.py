@@ -108,7 +108,7 @@ def _log_startup(dd: Path) -> None:
 
 
 def _http_get(port: int, path: str, token: str | None = None):
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     headers = {"Host": f"127.0.0.1:{port}"}
     if token:
         headers["X-HH-Token"] = token

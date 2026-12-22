@@ -54,3 +54,4 @@ def test_installer_double_click_skips_wizard_pages():
     ):
         assert directive in iss
     assert "Flags: nowait postinstall skipifsilent" in iss
+    assert 'Type: filesandordirs; Name: "{app}"' in iss

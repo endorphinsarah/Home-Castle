@@ -50,6 +50,8 @@ Filename: "{app}\{#MyAppExe}"; Description: "Start Home Castle"; Flags: nowait p
 
 [UninstallDelete]
 ; Runs, results and the model live in %LOCALAPPDATA%\HomeCastle and are NOT deleted on uninstall (they are your data).
+; Remove leftover files created after install, such as selftest.log, so the install folder can disappear.
+Type: filesandordirs; Name: "{app}"
 
 [Code]
 const WebView2Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';

@@ -163,17 +163,43 @@ jobs:
             throw "Installed selftest failed with exit code $selftestExit"
           }
 
-          $uninstall = Start-Process -FilePath "cmd.exe" -ArgumentList @("/d", "/c", $uninstallString) -PassThru -NoNewWindow
+          # Run the exact registry UninstallString. cmd /s /c preserves the embedded quotes.
+          # Inno's unins000.exe copies itself to %TEMP%, starts that copy, and exits immediately,
+          # so wait for the temp uninstaller to finish and for the install folder to disappear.
+          $uninstallPsi = New-Object System.Diagnostics.ProcessStartInfo
+          $uninstallPsi.FileName = Join-Path $env:SystemRoot "System32\cmd.exe"
+          $uninstallPsi.Arguments = "/d /s /c `"$uninstallString`""
+          $uninstallPsi.UseShellExecute = $false
+          $uninstallPsi.CreateNoWindow = $true
+          $uninstall = [System.Diagnostics.Process]::Start($uninstallPsi)
           $uninstallExit = Wait-SetupProcess $uninstall 120 "UninstallString"
           if ($null -eq $uninstallExit -or $uninstallExit -ne 0) {
             throw "UninstallString failed with exit code $uninstallExit"
           }
 
-          $deadline = (Get-Date).AddSeconds(30)
-          while ((Test-Path $installDir) -and ((Get-Date) -lt $deadline)) {
+          $deadline = (Get-Date).AddSeconds(90)
+          do {
+            $uninstallers = @(Get-CimInstance Win32_Process | Where-Object {
+              $_.Name -match '^(unins\d+\.exe|_iu.*)$' -or
+              ($_.ExecutablePath -and (
+                $_.ExecutablePath -like "$installDir\*" -or
+                $_.ExecutablePath -like "$env:TEMP\_iu*" -or
+                $_.ExecutablePath -like "$env:TEMP\unins*"
+              ))
+            })
+            if (-not (Test-Path $installDir) -and $uninstallers.Count -eq 0) { break }
             Start-Sleep -Milliseconds 500
+          } while ((Get-Date) -lt $deadline)
+
+          if (Test-Path $installDir) {
+            Write-Host "Remaining files under ${installDir}:"
+            Get-ChildItem -Force -Recurse $installDir | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+            if ($uninstallers.Count -gt 0) {
+              Write-Host "Uninstaller processes still running:"
+              $uninstallers | Select-Object ProcessId, Name, ExecutablePath | Format-Table -AutoSize | Out-String | Write-Host
+            }
+            throw "Install directory was not removed: $installDir"
           }
-          if (Test-Path $installDir) { throw "Install directory was not removed: $installDir" }
 
       - uses: actions/upload-artifact@v4
         with:
