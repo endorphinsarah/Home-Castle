@@ -87,7 +87,7 @@ end;
 
 function UninstallRegKey(): String;
 begin
-  { SetupSetting("AppId") keeps the doubled leading brace from [Setup]. ExpandConstant turns {{GUID} into {GUID}. }
+  { SetupSetting AppId keeps the doubled leading brace from Setup. ExpandConstant collapses that to one brace. }
   Result := ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1');
 end;
 

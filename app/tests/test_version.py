@@ -34,6 +34,11 @@ def test_installer_uninstall_from_windows_settings_is_quiet():
     assert "HKCU" in iss
     assert 'ExpandConstant(\'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{#SetupSetting("AppId")}_is1\')' in iss
     assert "RaiseException" not in iss
+    # Pascal comments end at the first closing brace, so comments must not mention GUID braces.
+    for line in iss.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            assert "{" not in stripped[1:-1]
     assert main.APP_MUTEX_NAME == "HomeCastleAppMutex"
 
 
