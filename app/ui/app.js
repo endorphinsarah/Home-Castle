@@ -1,7 +1,10 @@
 // Home Castle UI. All dynamic text goes through textContent (no HTML-injection APIs are used), so device names or model text cannot inject markup.
 "use strict";
-const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+const TOKEN = window.HH_TOKEN || new URLSearchParams(location.hash.slice(1)).get("t") || (document.querySelector('meta[name="hh-session"]') || {}).content || "";
 history.replaceState(null, "", location.pathname);   // drop the token from the visible URL
+function hhLog(event, detail) { if (window.hhClientLog) window.hhClientLog(event, detail); }
+function hhShowBootError(text) { if (window.hhShowBootError) window.hhShowBootError(text); }
+function hhHideBootError() { const b = $("booterror"); if (b) b.className = "card hidden"; }
 let state = null, lastHistoryLen = -1, lastChipKey = "", lastError = null, overlay = null, overlayData = null;
 const localNotes = [], openTech = new Set(), explained = {}, cardKeys = {}, spotDraft = {}, notSure = new Set();
 const $ = (id) => document.getElementById(id);
@@ -19,13 +22,26 @@ function el(tag, props, ...kids) {
 async function api(path, body) {
   const opt = { headers: { "X-HH-Token": TOKEN } };
   if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  const r = await fetch(path, opt);
-  const j = await r.json();
-  if (!r.ok) { const e = new Error(j.error || r.statusText); e.friendly = j.friendly || null; throw e; }
+  let r;
+  try {
+    r = await fetch(path, opt);
+  } catch (e) {
+    hhLog("fetch_failed", path + " " + ((e && e.message) || e));
+    throw e;
+  }
+  let j = {};
+  try { j = await r.json(); } catch (e) {
+    hhLog("fetch_bad_json", path + " status=" + r.status);
+    throw e;
+  }
+  if (!r.ok) {
+    hhLog("fetch_http_error", path + " status=" + r.status + " " + (j.error || r.statusText));
+    const e = new Error(j.error || r.statusText); e.friendly = j.friendly || null; throw e;
+  }
   return j;
 }
 function fail(e) { if (e && e.friendly) { lastError = e.friendly; cardKeys.errorcard = null; renderError(); } else addMsg("note", (e && e.message) || String(e)); }
-async function act(fn) { try { return await fn(); } catch (e) { fail(e); } finally { refresh(); } }
+async function act(fn) { try { return await fn(); } catch (e) { hhLog("handler_error", (e && (e.stack || e.message)) || String(e)); fail(e); } finally { refresh(); } }
 
 function addMsg(role, text, replay) {
   if (role === "note" && !replay) localNotes.push(text);
@@ -48,9 +64,16 @@ function copyText(text) {
   const t = el("textarea", null, text); document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); return Promise.resolve();
 }
 
+let bootOk = false;
 async function refresh() {
-  try { state = await api("/api/state"); } catch (e) { return; }
+  try { state = await api("/api/state"); } catch (e) {
+    hhLog("state_failed", (e && e.message) || String(e));
+    if (!bootOk) hhShowBootError("Home Castle could not load its starting state. " + ((e && e.message) || ""));
+    return;
+  }
+  if (!bootOk) hhLog("state_loaded", "ok");
   render();
+  if (!bootOk) { bootOk = true; window.HH_BOOTED = true; hhHideBootError(); hhLog("cards_rendered", "ok"); }
 }
 
 // ---------- header: status bar + stage tracker ----------
@@ -325,6 +348,7 @@ function renderOverlay() {
     p.append(el("div", { class: d.overall === "ok" ? "ok big" : d.overall === "warn" ? "warn big" : "bad big" }, d.summary));
     d.rows.forEach((r) => p.append(el("div", { class: "chk" }, el("span", { class: r.level === "ok" ? "ok" : r.level === "warn" ? "warn" : "bad" }, r.level === "ok" ? "\u2713 " : r.level === "warn" ? "! " : "\u2717 "), el("b", null, r.label + ": "), r.plain,
       r.next_step ? el("div", { class: "mut" }, "Next: " + r.next_step + " ") : null, r.link ? el("a", { href: r.link, target: "_blank", rel: "noopener noreferrer" }, "official page") : null)));
+    if (d.log_path) p.append(el("div", { class: "mut" }, "Diagnostic log: " + d.log_path));
     p.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => openOverlay("selfcheck") }, "Check again")));
   } else if (overlay === "audit") {
     if (!d.entries.length) p.append(el("div", { class: "mut" }, "Nothing yet."));
@@ -378,14 +402,22 @@ function render() {
   renderSpotlight(); renderFindings(); renderChanges(); renderResults();
   if (overlay === "settings") renderOverlay();
 }
-$("send").onclick = send;
+function bindClick(id, fn) {
+  const n = $(id);
+  if (!n) { hhLog("handler_missing", id); return; }
+  n.onclick = function (ev) {
+    try { return fn(ev); } catch (e) { hhLog("handler_error", id + " " + ((e && (e.stack || e.message)) || e)); fail(e); }
+  };
+}
+bindClick("send", send);
 $("msg").addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
-$("next").onclick = doNext;
-$("lnkAbout").onclick = () => openOverlay("about");
-$("lnkHistory").onclick = () => openOverlay("history");
-$("lnkAudit").onclick = () => openOverlay("audit");
-$("lnkCheck").onclick = () => openOverlay("selfcheck");
-$("lnkSettings").onclick = () => openOverlay("settings");
+bindClick("next", doNext);
+bindClick("lnkAbout", () => openOverlay("about"));
+bindClick("lnkHistory", () => openOverlay("history"));
+bindClick("lnkAudit", () => openOverlay("audit"));
+bindClick("lnkCheck", () => openOverlay("selfcheck"));
+bindClick("lnkSettings", () => openOverlay("settings"));
+hhLog("handlers_bound", "ok");
 
 
 // ---------- Model setup card (installer-first): recommendation + accept/override. Accepting only queues the gated download card. ----------
@@ -434,6 +466,7 @@ function renderModelCard() {
   }
   if (!plan) { card.append(el("div", { class: "mut" }, "Checking your hardware...")); return; }
   if (plan.error) { card.append(el("div", { class: "bad" }, plan.error)); return; }
+  if (!plan.hardware || !plan.selection) { card.append(el("div", { class: "mut" }, "Hardware details are not available yet.")); return; }
   const hw = plan.hardware, g = hw.best_gpu, sel = plan.selection;
   card.append(el("div", null, g ? "GPU: " + g.name + " - " + (g.vram_total_mb / 1024).toFixed(1) + " GB" + (g.vram_free_mb != null ? " (" + (g.vram_free_mb / 1024).toFixed(1) + " GB free)" : " (free memory unknown)") : "GPU: none detected"));
   card.append(el("div", null, "RAM: " + (hw.ram.total_mb ? (hw.ram.total_mb / 1024).toFixed(0) + " GB" : "unknown") + "   Free disk: " + hw.free_disk_gb + " GB"));

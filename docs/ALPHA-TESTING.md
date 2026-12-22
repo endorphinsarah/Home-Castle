@@ -42,6 +42,7 @@ You can also open the [releases page](https://github.com/endorphinsarah/Home-Cas
 3. You should see a chat window titled **Home Castle**. Chat on the left, cards on the right. Across the top, six castle steps: step 1 is the one you can do today. The others say they are locked.
 4. Under that, a short progress line and a thin bar. There is no animated character in this build.
 5. A welcome card says what the app does and never does. Click **Got it**.
+6. If the window looks empty or nothing clicks, open **Is everything working?** or send `%LOCALAPPDATA%\HomeCastle\logs\app.log`.
 
 If no window appears:
 

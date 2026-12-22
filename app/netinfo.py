@@ -26,7 +26,12 @@ def detect_subnets(run=subprocess.run) -> list[dict]:
         cp = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PS_SUBNETS],
                  capture_output=True, text=True, timeout=30, shell=False)
         data = json.loads(cp.stdout or "[]")
-    except Exception:
+    except Exception as e:
+        try:
+            import diaglog
+            diaglog.log("ERROR", "subnet_detect_failed", error=str(e)[:300])
+        except Exception:
+            pass
         return []
     if isinstance(data, dict):
         data = [data]
@@ -104,29 +109,40 @@ def npcap_present() -> bool:
     return False
 
 
-def webview2_present() -> bool | None:
-    """True/False on Windows, None elsewhere. Checks both the 32-bit EdgeUpdate key and the native 64-bit key."""
+def webview2_status() -> dict:
+    """Check every WebView2 EdgeUpdate key. Returns present True/False/None plus per-key results."""
     if not IS_WIN:
-        return None
+        return {"present": None, "keys": []}
+    rows = []
     try:
         import winreg
         guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
         keys = (
-            (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
-            (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
-            (winreg.HKEY_CURRENT_USER, "Software\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
+            ("HKLM32", winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
+            ("HKLM64", winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
+            ("HKCU", winreg.HKEY_CURRENT_USER, "Software\\Microsoft\\EdgeUpdate\\Clients\\" + guid),
         )
-        for hive, sub in keys:
+        present = False
+        for label, hive, sub in keys:
+            row = {"hive": label, "key": sub, "pv": None, "ok": False}
             try:
                 with winreg.OpenKey(hive, sub) as k:
                     pv, _ = winreg.QueryValueEx(k, "pv")
-                    if str(pv).strip():
-                        return True
-            except OSError:
-                continue
-        return False
-    except Exception:
-        return None
+                    row["pv"] = str(pv).strip()
+                    row["ok"] = bool(row["pv"])
+                    if row["ok"]:
+                        present = True
+            except OSError as e:
+                row["error"] = str(e)
+            rows.append(row)
+        return {"present": present, "keys": rows}
+    except Exception as e:
+        return {"present": None, "keys": rows, "error": str(e)}
+
+
+def webview2_present() -> bool | None:
+    """True/False on Windows, None elsewhere. Checks both the 32-bit EdgeUpdate key and the native 64-bit key."""
+    return webview2_status().get("present")
 
 
 def is_admin() -> bool:

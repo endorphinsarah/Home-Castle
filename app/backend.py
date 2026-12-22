@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import auditlog
+import diaglog
 import chips as chipsmod
 import devices as devmod
 import errors as errmod
@@ -185,7 +186,12 @@ def run_command(argv: list[str], elevated: bool, log_path: Path, timeout: int = 
     if elevated and sys.platform == "win32":
         return _run_elevated_windows(argv, timeout)
     extra = {"start_new_session": True} if sys.platform != "win32" else {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, shell=False, **extra)
+    diaglog.log("INFO", "subprocess_start", command=Path(argv[0]).name if argv else "", argc=len(argv), elevated=elevated)
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, shell=False, **extra)
+    except OSError as e:
+        diaglog.exception("subprocess_launch_failed", e, command=Path(argv[0]).name if argv else "")
+        raise
     if sys.platform == "win32":
         try:
             proc._hh_job = llmmod.attach_job(proc)
@@ -196,10 +202,16 @@ def run_command(argv: list[str], elevated: bool, log_path: Path, timeout: int = 
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        diaglog.log("ERROR", "subprocess_timeout", command=Path(argv[0]).name if argv else "", timeout=timeout)
         stop_process(proc, grace_s=1.0)
         out, err = proc.communicate()
     log_path.write_text((out or "") + "\n--- stderr ---\n" + (err or ""), encoding="utf-8", errors="replace")
-    return proc.returncode
+    rc = proc.returncode
+    if rc:
+        diaglog.log("ERROR", "subprocess_nonzero", command=Path(argv[0]).name if argv else "", exit_code=rc, stderr=(err or "")[:300])
+    else:
+        diaglog.log("INFO", "subprocess_done", command=Path(argv[0]).name if argv else "", exit_code=rc)
+    return rc
 
 
 def stop_process(proc, grace_s: float = 3.0) -> None:
@@ -278,6 +290,7 @@ def _run_elevated_windows(argv: list[str], timeout: int) -> int:
     sei.lpParameters = subprocess.list2cmdline(argv[1:])
     sei.nShow = 0
     if not shell32.ShellExecuteExW(ctypes.byref(sei)):
+        diaglog.log("WARN", "uac_declined", detail="elevated scan was not started")
         raise PolicyError("Administrator permission was not granted (UAC declined or failed).")
     if not sei.hProcess:
         raise PolicyError("Windows did not return a process for the elevated scan, so it was not run.")
@@ -343,6 +356,12 @@ class Backend:
         self.clock = clock
         self._detect_live = subnets is None
         self.candidates = subnets if subnets is not None else netinfo.detect_subnets()
+        if not self.candidates:
+            diaglog.log("WARN", "no_active_adapter", detail="no adapter with a default gateway was detected")
+        if not self.nmap:
+            diaglog.log("WARN", "nmap_missing", detail="Stage 1 will offer the arp -a fallback")
+        if not self.npcap:
+            diaglog.log("INFO", "npcap_missing", detail="unprivileged connect scans only")
         self._arp_text = arp_text
         self._local_ips = local_ips
         self.lock = threading.RLock()
@@ -480,6 +499,7 @@ class Backend:
             try:
                 net = parse_locked_network(cand["cidr"], self.cfg["scan"]["min_prefix_length"], self.cfg["scan"]["max_prefix_length"])
             except ScopeError as e:
+                diaglog.log("WARN", "subnet_rejected", error=str(e))
                 raise PolicyError(f"Refusing: {e}") from None
             if typed != str(net):
                 raise PolicyError(f"What you typed does not match. Type exactly: {net}")
@@ -489,6 +509,7 @@ class Backend:
             if res["status"] == "mismatch":
                 msg = netident.explain_mismatch(res)
                 self._ledger("home_network_refused", reason=msg)
+                diaglog.log("WARN", "home_network_mismatch", cidr=ident.get("cidr"))
                 raise PolicyError(msg)
             if res["status"] == "unsaved":
                 self.homenet.save(ident)
@@ -499,9 +520,15 @@ class Backend:
             self.locked_net = net
             self.run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
             self.run_dir = self.runs_dir / self.run_id
-            self.run_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                self.run_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                diaglog.exception("run_folder_write_failed", e, path=str(self.run_dir))
+                raise
             self._ledger("subnet_confirmed", cidr=str(net), adapter=cand["alias"], typed_confirmation=True)
             vpn = self._vpn()
+            if vpn:
+                diaglog.log("WARN", "vpn_detected", adapters=",".join(vpn))
             return {"cidr": str(net), "home_saved_now": saved_now, "vpn": vpn,
                     "warning": ("A VPN looks active (" + ", ".join(vpn) + "). Home devices may be unreachable; turn it off for a complete result.") if vpn else None}
 
@@ -774,6 +801,7 @@ class Backend:
                 with self.lock:
                     self.job.update(status="error", error=str(e)[:500])
                     self._ledger("job_error", label=label, error=str(e)[:500])
+                    diaglog.exception("job_error", e, label=label)
         threading.Thread(target=runner, daemon=True).start()
 
     def cancel(self) -> dict:
@@ -787,6 +815,7 @@ class Backend:
             self._cancel.set()
             proc = self._proc
         stop_process(proc)
+        diaglog.log("INFO", "cancel_kill", result="requested", pid=getattr(proc, "pid", None))
         return {"cancelled": True}
 
     def _progress(self, phase, done, total):
@@ -836,6 +865,7 @@ class Backend:
             self._ledger("scan_cancelled", action=p.action, seconds=secs)
             raise Cancelled()
         self._ledger("nmap_finished", action=p.action, exit_code=rc, seconds=secs, elevated=elevated)
+        diaglog.log("INFO" if rc == 0 else "ERROR", "stage_command", action=p.action, exit_code=rc, seconds=secs, elevated=elevated)
         if p.action == "verify_check":
             xml = Path(p.argv[p.argv.index("-oX") + 1])
         else:
@@ -877,6 +907,7 @@ class Backend:
             self._ledger("scan_cancelled", action=p.action, seconds=round(self.clock() - t0, 1))
             raise Cancelled()
         self._ledger("arp_fallback_finished", action=p.action, seconds=round(self.clock() - t0, 1))
+        diaglog.log("INFO", "arp_fallback", seconds=round(self.clock() - t0, 1))
         with self.lock:
             self.done.add(p.action)
             p.status = "done"
@@ -1021,12 +1052,14 @@ class Backend:
             except llmmod.LLMError as e:
                 raw = ""
                 reply = f"Model error: {e}"
+                diaglog.log("ERROR", "llm_chat_failed", error=str(e)[:300])
             parsed = llmmod.parse_model_json(raw)
             if parsed:
                 reply = inv.clean(parsed.get("reply"), 1500) if parsed.get("reply") is not None else reply
                 action = parsed.get("action")
             elif raw:
                 reply = inv.clean(raw, 1500) or ""
+                diaglog.log("WARN", "llm_invalid_json", detail="model reply was not a JSON object")
         proposal = None
         if action:
             with self.lock:
@@ -1037,6 +1070,7 @@ class Backend:
                 except PolicyError as e:
                     notes.append(f"The app refused the model's suggested action: {e}")
                     self._ledger("model_action_refused", action=str(action)[:200], reason=str(e))
+                    diaglog.log("WARN", "llm_allowlist_rejection", reason=str(e)[:300])
         with self.lock:
             self.history.append({"role": "assistant", "content": reply or "(no text)"})
         return {"reply": reply or "", "notes": notes, "proposal": proposal, "chips": self._chips()}
@@ -1046,11 +1080,20 @@ class Backend:
         if not self.run_dir:
             raise PolicyError("No run yet.")
         out_dir = self.data_dir / "results"
-        out_dir.mkdir(exist_ok=True)
+        try:
+            out_dir.mkdir(exist_ok=True)
+        except OSError as e:
+            diaglog.exception("zip_export_failed", e, redacted=redact)
+            raise PolicyError("The results zip could not be saved.") from None
         rx = re.compile(r"(?i)\b([0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2})[:-][0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2}\b")
         zpath = out_dir / f"results-{self.run_id}{'-redacted' if redact else ''}.zip"
         manifest = []
-        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        try:
+            zf = zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED)
+        except OSError as e:
+            diaglog.exception("zip_export_failed", e, redacted=redact)
+            raise PolicyError("The results zip could not be saved.") from None
+        with zf as z:
             for f in sorted(self.run_dir.iterdir()):
                 if not f.is_file():
                     continue
@@ -1062,6 +1105,7 @@ class Backend:
             z.writestr("MANIFEST.sha256", "\n".join(manifest) + "\n")
         self.last_zip = str(zpath)
         self._ledger("results_zipped", path=str(zpath), redacted=redact)
+        diaglog.log("INFO", "results_zipped", redacted=redact)
         return str(zpath)
 
     # ----- UI state -----
@@ -1163,7 +1207,13 @@ class Backend:
                  "disk_free_gb": round(free / 1e9, 1) if free is not None else None, "data_writable": writable,
                  "loopback_only": getattr(self, "bound_host", "127.0.0.1") == "127.0.0.1",
                  "webview2": netinfo.webview2_present()}
-        return errmod.self_check(facts)
+        out = errmod.self_check(facts)
+        lp = diaglog.log_path()
+        out["log_path"] = str(lp) if lp else str(self.data_dir / "logs" / "app.log")
+        out["rows"].append({"id": "log", "level": "ok", "label": "Diagnostic log",
+                            "plain": "Send this file if something went wrong: " + out["log_path"],
+                            "next_step": None, "link": None, "detail": out["log_path"]})
+        return out
 
     # ----- QoL actions -----
     def set_settings(self, patch: dict) -> dict:
@@ -1263,8 +1313,13 @@ class Backend:
         fnd = findmod.derive_findings(r["inventory"], r["verifications"] or (self.verifications if run_id == self.run_id else None))
         html_text = reportmod.build_report(ann, r["diff"], fnd, r["summary"], self.homenet.load(), mask=bool(mask), name_lookup=self._name_of)
         path = Path(r["folder"]) / ("report-masked.html" if mask else "report.html")
-        path.write_text(html_text, encoding="utf-8")
+        try:
+            path.write_text(html_text, encoding="utf-8")
+        except OSError as e:
+            diaglog.exception("report_write_failed", e, masked=bool(mask))
+            raise PolicyError("The report could not be saved.") from None
         self._ledger("report_written", path=str(path), masked=bool(mask))
+        diaglog.log("INFO", "report_written", masked=bool(mask))
         return {"path": str(path), "masked": bool(mask)}
 
     def audit(self) -> list[dict]:
@@ -1296,6 +1351,17 @@ class Backend:
 
 # ---------- local HTTP API ----------
 
+# Hard-coded so a broken Windows registry MIME type cannot make WebView2 refuse app.js (nosniff).
+MIME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".json": "application/json; charset=utf-8",
+}
+
+
 class Api:
     def __init__(self, backend: Backend, token: str, ui_dir: Path):
         self.backend, self.token, self.ui_dir = backend, token, Path(ui_dir)
@@ -1303,7 +1369,13 @@ class Api:
 
 def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> ThreadingHTTPServer:
     api = Api(backend, token, ui_dir)
-    STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+    STATIC = {
+        "/": "index.html",
+        "/index.html": "index.html",
+        "/app.js": "app.js",
+        "/boot.js": "boot.js",
+        "/style.css": "style.css",
+    }
     CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
     class H(BaseHTTPRequestHandler):
@@ -1319,6 +1391,8 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
             return host in (f"127.0.0.1:{p}", f"localhost:{p}")
 
         def _send(self, code, body: bytes, ctype="application/json", extra=None):
+            self._status = code
+            self._ctype = ctype
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -1328,122 +1402,173 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
             self.send_header("Content-Security-Policy", CSP)
             self.end_headers()
             self.wfile.write(body)
+            path = (self.path or "").split("?", 1)[0]
+            diaglog.log("INFO" if code < 400 else "WARN", "http", method=self.command, path=path, status=code, content_type=ctype)
 
         def _json(self, code, obj):
             self._send(code, json.dumps(obj).encode("utf-8"))
 
         def _auth(self) -> bool:
-            return hmac.compare_digest(self.headers.get("X-HH-Token", ""), api.token)
+            got = self.headers.get("X-HH-Token", "")
+            if len(got) != len(api.token):
+                return False
+            return hmac.compare_digest(got, api.token)
+
+        def _fail(self, code, error, event, **fields):
+            diaglog.log("WARN" if code < 500 else "ERROR", event, status=code, error=error, path=(self.path or "").split("?", 1)[0], **fields)
+            return self._json(code, {"error": error})
 
         def do_GET(self):
-            if not self._host_ok():
-                return self._json(403, {"error": "bad host"})
-            path = self.path.split("?", 1)[0]
-            if path in STATIC:
-                name, ctype = STATIC[path]
-                return self._send(200, (api.ui_dir / name).read_bytes(), ctype)
-            if path == "/api/state":
-                if not self._auth():
-                    return self._json(401, {"error": "bad token"})
-                return self._json(200, api.backend.state())
-            return self._json(404, {"error": "not found"})
+            self._status, self._ctype = 500, "application/json"
+            try:
+                if not self._host_ok():
+                    return self._fail(403, "bad host", "http_bad_host")
+                path = self.path.split("?", 1)[0]
+                if path in STATIC:
+                    name = STATIC[path]
+                    f = api.ui_dir / name
+                    if not f.is_file():
+                        diaglog.log("ERROR", "missing_asset", path=path, file=str(f))
+                        return self._json(404, {"error": "not found"})
+                    data = f.read_bytes()
+                    ctype = MIME_TYPES.get(f.suffix.lower(), "application/octet-stream")
+                    if name == "index.html":
+                        html = data.decode("utf-8")
+                        html = html.replace('content=""', 'content="' + api.token + '"', 1)
+                        data = html.encode("utf-8")
+                    return self._send(200, data, ctype)
+                if path == "/api/state":
+                    if not self._auth():
+                        return self._fail(401, "bad token", "http_unauthorized")
+                    return self._json(200, api.backend.state())
+                diaglog.log("WARN", "http_404", method="GET", path=path)
+                return self._json(404, {"error": "not found"})
+            except Exception as e:
+                diaglog.exception("http_get_crash", e, path=(self.path or "").split("?", 1)[0])
+                try:
+                    return self._json(500, {"error": "internal error"})
+                except Exception:
+                    pass
 
         def do_POST(self):
-            if not self._host_ok():
-                return self._json(403, {"error": "bad host"})
-            if not self._auth():
-                return self._json(401, {"error": "bad token"})
-            origin = self.headers.get("Origin")
-            p = self.server.server_address[1]
-            if origin and origin not in (f"http://127.0.0.1:{p}", f"http://localhost:{p}"):
-                return self._json(403, {"error": "bad origin"})
-            if "application/json" not in (self.headers.get("Content-Type") or ""):
-                return self._json(415, {"error": "json only"})
+            self._status, self._ctype = 500, "application/json"
             try:
-                n = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                return self._json(400, {"error": "bad length"})
-            if n < 0 or n > 65536:
-                self.close_connection = True
-                return self._json(400 if n < 0 else 413, {"error": "bad length" if n < 0 else "too large"})
-            try:
-                body = json.loads(self.rfile.read(n) or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError
-            except ValueError:
-                return self._json(400, {"error": "bad json"})
-            b = api.backend
-            try:
+                if not self._host_ok():
+                    return self._fail(403, "bad host", "http_bad_host")
+                if not self._auth():
+                    return self._fail(401, "bad token", "http_unauthorized")
+                origin = self.headers.get("Origin")
+                p = self.server.server_address[1]
+                if origin and origin not in (f"http://127.0.0.1:{p}", f"http://localhost:{p}"):
+                    return self._fail(403, "bad origin", "http_bad_origin")
+                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                    return self._fail(415, "json only", "http_not_json")
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    return self._fail(400, "bad length", "http_bad_length")
+                if n < 0 or n > 65536:
+                    self.close_connection = True
+                    return self._fail(400 if n < 0 else 413, "bad length" if n < 0 else "too large", "http_bad_length", length=n)
+                try:
+                    body = json.loads(self.rfile.read(n) or b"{}")
+                    if not isinstance(body, dict):
+                        raise ValueError
+                except ValueError:
+                    return self._fail(400, "bad json", "http_bad_json")
+                b = api.backend
                 path = self.path.split("?", 1)[0]
-                if path == "/api/subnet":
-                    return self._json(200, b.confirm_subnet(int(body.get("index", 0)), str(body.get("typed", ""))))
-                if path == "/api/chat":
-                    return self._json(200, b.chat(str(body.get("message", ""))))
-                if path == "/api/next":
-                    return self._json(200, {"proposal": b.propose_next()})
-                if path == "/api/approve":
-                    return self._json(200, b.approve(str(body.get("id", "")), bool(body.get("elevated", False))))
-                if path == "/api/decline":
-                    b.decline(str(body.get("id", "")))
+                if path == "/api/client-log":
+                    event = str(body.get("event") or "ui")[:80]
+                    detail = str(body.get("detail") or "")[:1500]
+                    diaglog.log("INFO" if event in ("dom_ready", "handlers_bound", "state_loaded", "cards_rendered", "ui_booted") else "WARN",
+                                "client_" + event, detail=detail)
                     return self._json(200, {"ok": True})
-                if path == "/api/summarize":
-                    b.summarize()
-                    return self._json(200, {"ok": True})
-                if path == "/api/setup/plan":
-                    return self._json(200, b.setup_plan())
-                if path == "/api/setup/accept":
-                    return self._json(200, b.accept_model(str(body.get("model_id", ""))))
-                if path == "/api/gpu/scan":
-                    return self._json(200, b.gpu.scan())
-                if path == "/api/gpu/close":
-                    pids = body.get("pids", [])
-                    if not isinstance(pids, list) or len(pids) > 50 or not all(isinstance(x, int) and not isinstance(x, bool) for x in pids):
-                        raise ValueError("pids must be a short list of integers")
-                    return self._json(200, {"results": b.gpu.close_selected(pids)})
-                if path == "/api/gpu/force":
-                    pid = body.get("pid")
-                    if not isinstance(pid, int) or isinstance(pid, bool):
-                        raise ValueError("pid must be an integer")
-                    return self._json(200, b.gpu.force_close(pid, body.get("confirm_unsaved") is True))
-                if path == "/api/gpu/vram":
-                    return self._json(200, b.gpu.vram_now())
-                if path == "/api/settings":
-                    return self._json(200, b.set_settings(body.get("patch", {})))
-                if path == "/api/device":
-                    return self._json(200, b.device_update(str(body.get("key", "")), body.get("nickname"), body.get("type"), body.get("known")))
-                if path == "/api/home/save":
-                    return self._json(200, b.save_home(int(body.get("index", 0)), str(body.get("typed", ""))))
-                if path == "/api/explain":
-                    return self._json(200, b.explain(str(body.get("finding_id", "")), "simpler" if body.get("level") != "plain" else "plain"))
-                if path == "/api/verify":
-                    return self._json(200, {"proposal": b.verify(str(body.get("finding_id", "")))})
-                if path == "/api/cancel":
-                    return self._json(200, b.cancel())
-                if path == "/api/history":
-                    return self._json(200, {"runs": b.history_list()})
-                if path == "/api/history/open":
-                    return self._json(200, b.history_open(str(body.get("run_id", ""))))
-                if path == "/api/report":
-                    return self._json(200, b.report(body.get("run_id") or None, bool(body.get("mask", False))))
-                if path == "/api/audit":
-                    return self._json(200, {"entries": b.audit()})
-                if path == "/api/selfcheck":
-                    return self._json(200, b.selfcheck())
-                if path == "/api/model/restart":
-                    return self._json(200, b.model_restart())
-                if path == "/api/model/practice":
-                    return self._json(200, b.model_practice())
-                if path == "/api/reminder/propose":
-                    return self._json(200, {"proposal": b.reminder_propose(body.get("every_days"), body.get("time"))})
-                if path == "/api/reminder/remove":
-                    return self._json(200, {"proposal": b.reminder_remove()})
-                if path == "/api/collect":
-                    return self._json(200, {"path": b.collect(bool(body.get("redact", False)))})
-                return self._json(404, {"error": "not found"})
-            except PolicyError as e:
-                return self._json(400, {"error": str(e), "friendly": errmod.friendly(e)})
-            except (llmmod.LLMError, ValueError) as e:
-                return self._json(400, {"error": str(e), "friendly": errmod.friendly(e)})
+                try:
+                    if path == "/api/subnet":
+                        return self._json(200, b.confirm_subnet(int(body.get("index", 0)), str(body.get("typed", ""))))
+                    if path == "/api/chat":
+                        return self._json(200, b.chat(str(body.get("message", ""))))
+                    if path == "/api/next":
+                        return self._json(200, {"proposal": b.propose_next()})
+                    if path == "/api/approve":
+                        return self._json(200, b.approve(str(body.get("id", "")), bool(body.get("elevated", False))))
+                    if path == "/api/decline":
+                        b.decline(str(body.get("id", "")))
+                        return self._json(200, {"ok": True})
+                    if path == "/api/summarize":
+                        b.summarize()
+                        return self._json(200, {"ok": True})
+                    if path == "/api/setup/plan":
+                        return self._json(200, b.setup_plan())
+                    if path == "/api/setup/accept":
+                        return self._json(200, b.accept_model(str(body.get("model_id", ""))))
+                    if path == "/api/gpu/scan":
+                        return self._json(200, b.gpu.scan())
+                    if path == "/api/gpu/close":
+                        pids = body.get("pids", [])
+                        if not isinstance(pids, list) or len(pids) > 50 or not all(isinstance(x, int) and not isinstance(x, bool) for x in pids):
+                            raise ValueError("pids must be a short list of integers")
+                        return self._json(200, {"results": b.gpu.close_selected(pids)})
+                    if path == "/api/gpu/force":
+                        pid = body.get("pid")
+                        if not isinstance(pid, int) or isinstance(pid, bool):
+                            raise ValueError("pid must be an integer")
+                        return self._json(200, b.gpu.force_close(pid, body.get("confirm_unsaved") is True))
+                    if path == "/api/gpu/vram":
+                        return self._json(200, b.gpu.vram_now())
+                    if path == "/api/settings":
+                        return self._json(200, b.set_settings(body.get("patch", {})))
+                    if path == "/api/device":
+                        return self._json(200, b.device_update(str(body.get("key", "")), body.get("nickname"), body.get("type"), body.get("known")))
+                    if path == "/api/home/save":
+                        return self._json(200, b.save_home(int(body.get("index", 0)), str(body.get("typed", ""))))
+                    if path == "/api/explain":
+                        return self._json(200, b.explain(str(body.get("finding_id", "")), "simpler" if body.get("level") != "plain" else "plain"))
+                    if path == "/api/verify":
+                        return self._json(200, {"proposal": b.verify(str(body.get("finding_id", "")))})
+                    if path == "/api/cancel":
+                        return self._json(200, b.cancel())
+                    if path == "/api/history":
+                        return self._json(200, {"runs": b.history_list()})
+                    if path == "/api/history/open":
+                        return self._json(200, b.history_open(str(body.get("run_id", ""))))
+                    if path == "/api/report":
+                        return self._json(200, b.report(body.get("run_id") or None, bool(body.get("mask", False))))
+                    if path == "/api/audit":
+                        return self._json(200, {"entries": b.audit()})
+                    if path == "/api/selfcheck":
+                        return self._json(200, b.selfcheck())
+                    if path == "/api/model/restart":
+                        return self._json(200, b.model_restart())
+                    if path == "/api/model/practice":
+                        return self._json(200, b.model_practice())
+                    if path == "/api/reminder/propose":
+                        return self._json(200, {"proposal": b.reminder_propose(body.get("every_days"), body.get("time"))})
+                    if path == "/api/reminder/remove":
+                        return self._json(200, {"proposal": b.reminder_remove()})
+                    if path == "/api/collect":
+                        return self._json(200, {"path": b.collect(bool(body.get("redact", False)))})
+                    diaglog.log("WARN", "http_404", method="POST", path=path)
+                    return self._json(404, {"error": "not found"})
+                except PolicyError as e:
+                    diaglog.log("WARN", "policy_block", path=path, error=str(e)[:400])
+                    return self._json(400, {"error": str(e), "friendly": errmod.friendly(e)})
+                except (llmmod.LLMError, ValueError) as e:
+                    diaglog.log("WARN", "api_error", path=path, error=str(e)[:400])
+                    return self._json(400, {"error": str(e), "friendly": errmod.friendly(e)})
+            except Exception as e:
+                diaglog.exception("http_post_crash", e, path=(self.path or "").split("?", 1)[0])
+                try:
+                    return self._json(500, {"error": "internal error"})
+                except Exception:
+                    pass
 
     backend.bound_host = "127.0.0.1"
-    return ThreadingHTTPServer(("127.0.0.1", port), H)
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    except OSError as e:
+        diaglog.exception("http_bind_failed", e, port=port)
+        raise
+    diaglog.log("INFO", "http_bound", host="127.0.0.1", port=srv.server_address[1])
+    return srv

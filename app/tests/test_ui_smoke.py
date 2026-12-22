@@ -14,6 +14,15 @@ def test_ui_smoke_runs_against_fake_dom():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_ui_has_no_html_injection_apis():
-    src = (HERE.parent / "ui" / "app.js").read_text()
-    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "new Function", "document.write"):
-        assert banned not in src
+    for name in ("app.js", "boot.js"):
+        src = (HERE.parent / "ui" / name).read_text()
+        for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "new Function", "document.write"):
+            assert banned not in src, name + " " + banned
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_frontend_js_parses():
+    ui = HERE.parent / "ui"
+    for name in ("app.js", "boot.js"):
+        r = subprocess.run(["node", "--check", str(ui / name)], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, name + " " + r.stderr

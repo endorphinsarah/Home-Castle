@@ -12,6 +12,30 @@ class InstanceLock:
         self.path = Path(path)
         self._fh = None
 
+    def holder_pid(self) -> int | None:
+        try:
+            raw = self.path.read_text(encoding="ascii", errors="ignore").strip().strip("\0")
+            return int(raw) if raw.isdigit() else None
+        except OSError:
+            return None
+
+    def holder_alive(self) -> bool:
+        pid = self.holder_pid()
+        if not pid:
+            return False
+        try:
+            if sys.platform == "win32":
+                import ctypes
+                handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+                if handle:
+                    ctypes.windll.kernel32.CloseHandle(handle)
+                    return True
+                return False
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
     def acquire(self) -> bool:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Binary, not append: on Windows "a+" writes ignore the seek and land at the end.

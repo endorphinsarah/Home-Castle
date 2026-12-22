@@ -107,4 +107,5 @@ def test_ui_never_uses_innerhtml_or_eval():
     html = (Path(__file__).resolve().parent.parent / "ui" / "index.html").read_text()
     for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
         assert banned not in js, banned
-    assert "<script src=\"/app.js\">" in html and "onclick=" not in html
+    assert "<script src=\"/app.js\"></script>" in html and "<\\/script>" not in html and "onclick=" not in html
+    assert "<script src=\"/boot.js\"></script>" in html
