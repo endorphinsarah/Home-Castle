@@ -3,6 +3,10 @@ name: Windows alpha
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -73,3 +77,28 @@ jobs:
             HomeCastle-alpha-win64.zip
             packaging/dist-installer/*.exe
           if-no-files-found: error
+
+      - name: Publish Windows alpha release
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="packaging/dist-installer/HomeCastle-Setup-0.1.0-alpha.exe"
+          zip="HomeCastle-alpha-win64.zip"
+          title="Home Castle 0.1.0-alpha (Windows)"
+          notes="$(cat <<'EOF'
+          Download **HomeCastle-Setup-0.1.0-alpha.exe** and double-click it to install Home Castle.
+          This is an early test build and isn't signed yet, so Windows may show a blue warning. Click **More info**, then **Run anyway**.
+          Portable zip: **HomeCastle-alpha-win64.zip** (unzip and double-click `HomeCastle.exe`).
+          EOF
+          )"
+          test -f "$exe"
+          test -f "$zip"
+          if gh release view v0.1.0-alpha >/dev/null 2>&1; then
+            gh release upload v0.1.0-alpha "$exe" "$zip" --clobber
+            gh release edit v0.1.0-alpha --title "$title" --notes "$notes" --prerelease
+          else
+            gh release create v0.1.0-alpha "$exe" "$zip" --title "$title" --notes "$notes" --prerelease --target main
+          fi

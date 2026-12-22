@@ -8,7 +8,7 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## Your try-out, in order
 
-1. 📦 Download the test folder and unzip it
+1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.0-alpha/HomeCastle-Setup-0.1.0-alpha.exe)
 2. 🖱️ Double-click Home Castle
 3. 📖 Read the welcome card and click **Got it**
 4. 💻 Glance at the computer check (graphics card and memory)
@@ -25,18 +25,19 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 - If a VPN is on, turn it off for this test. A VPN hides home devices, and the app will say so.
 - A free looking-around tool called nmap is optional. Without it you still get a short list of devices this PC already knows. Home Castle does not install nmap for you. If you want a fuller look later, install it from the official page: [nmap.org/download](https://nmap.org/download.html). If that installer offers an extra driver, you can say no for this test.
 
-## 1. Download the test folder
+## 1. Download and install Home Castle
 
-1. On the pull request, open the green check named **Windows alpha**.
-2. Download **HomeCastle-alpha-win64**.
-3. Unzip it. You may need to unzip twice. Stop when you see a folder named `HomeCastle`, and inside it `HomeCastle.exe`.
-4. Leave that folder as it is. The program needs the files beside it.
+1. Download [HomeCastle-Setup-0.1.0-alpha.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.0-alpha/HomeCastle-Setup-0.1.0-alpha.exe).
+2. Double-click the file to install Home Castle.
+3. If Windows shows a blue warning, click **More info**, then **Run anyway**. This early test build is not signed yet.
 
-There may also be a setup program named `HomeCastle-Setup-0.1.0-alpha.exe`. Skip it for this test. Double-click the unzipped `HomeCastle.exe` instead.
+If you would rather not install, download the portable zip [HomeCastle-alpha-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.0-alpha/HomeCastle-alpha-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
+
+You can also open the [releases page](https://github.com/endorphinsarah/Home-Castle/releases) and pick the same files there.
 
 ## 2. Open the window
 
-1. Double-click `HomeCastle.exe`.
+1. Open Home Castle from the Start menu, or double-click `HomeCastle.exe` if you used the portable zip.
 2. Windows may say it does not recognize the app, because this test build is not signed. Click **More info**, then **Run anyway**. Leave your antivirus on. Write down the exact warning if you stop here.
 3. You should see a chat window titled **Home Castle**. Chat on the left, cards on the right. Across the top, six castle steps: step 1 is the one you can do today. The others say they are locked.
 4. Under that, a short progress line and a thin bar. There is no animated character in this build.
@@ -66,7 +67,7 @@ If it says no graphics card was found, or the memory looks like only 4 GB, write
 3. The chat can answer, with built-in replies. It does not use your graphics card, and it does not download anything.
 4. Practice mode lasts until you close the app.
 
-A real helper is optional, and it is a large download. The test folder does not include the program that runs that helper. If it is not already on the PC, the card should say so in plain words. That is a useful result, not a failed test. You can stay in practice mode.
+A real helper is optional, and it is a large download. Home Castle does not include the program that runs that helper. If it is not already on the PC, the card should say so in plain words. That is a useful result, not a failed test. You can stay in practice mode.
 
 If you already have that program and you want to try a real helper after practice mode works:
 
@@ -131,7 +132,7 @@ Send:
 4. Whether the Approve card showed a looking-around command or `arp -a`.
 5. The hidden report, if a look finished.
 6. `feedback.md` from the visit folder.
-7. If the window never opened, open PowerShell in the `HomeCastle` folder, run the two lines below, and send `selftest.log` plus any message text:
+7. If the window never opened, open PowerShell in the Home Castle folder (`%LOCALAPPDATA%\Programs\HomeCastle` after install, or the unzipped `HomeCastle` folder), run the two lines below, and send `selftest.log` plus any message text:
 
 ```powershell
 .\HomeCastle.exe --selftest
