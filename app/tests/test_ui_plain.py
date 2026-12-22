@@ -89,6 +89,16 @@ def _user_selection_copy(sel: dict) -> str:
     return "\n".join(bits)
 
 
+def test_approval_card_copy_has_no_countdown_or_duplicate_explanation():
+    js = _read(UI / "app.js")
+    assert "expires in" not in js.lower()
+    assert "This card expires" not in js
+    assert "approvalBusy" in js
+    assert "Running..." in js
+    html = _read(UI / "index.html")
+    assert "expires in" not in html.lower()
+
+
 def test_ui_files_have_no_banned_technical_tokens():
     html = _read(UI / "index.html")
     css = _read(UI / "style.css")

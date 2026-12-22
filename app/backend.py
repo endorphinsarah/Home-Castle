@@ -47,7 +47,6 @@ import winproc
 from errors import PolicyError
 from scope import ScopeError, parse_locked_network, require_targets
 
-PROPOSAL_TTL_S = 600
 PROBE_CACHE_TTL_S = 60.0
 
 
@@ -311,8 +310,7 @@ class Proposal:
         return {"id": self.id, "action": self.action, "title": spec.title, "command": self.display, "cidr": self.cidr,
                 "target_count": len(self.targets), "targets_preview": self.targets[:12], "mode": self.mode, "origin": self.origin,
                 "elevation_available": self.elevation_available, "status": self.status,
-                "expires_in_s": max(0, int(PROPOSAL_TTL_S - (now - self.created))), "kind": spec.kind,
-                "plain": self.plain, "meta": self.meta}
+                "kind": spec.kind, "plain": self.plain, "meta": self.meta}
 
 
 class Backend:
@@ -462,11 +460,12 @@ class Backend:
             raise PolicyError(f"Home Castle stays locked to your home network. You are now on '{now}' instead of '{li['ssid']}', so I will not look around. Reconnect and open the app again.")
 
     def _expire(self) -> None:
-        now = self.clock()
-        for p in self.proposals.values():
-            if p.status == "pending" and now - p.created > PROPOSAL_TTL_S:
-                p.status = "expired"
-                self._ledger("proposal_expired", id=p.id)
+        """Open approval cards stay until Approve or Decline. Home network, VPN, and allowlist are re-checked at click time."""
+        return
+
+    def _pending_proposal(self) -> Proposal | None:
+        pending = [p for p in self.proposals.values() if p.status == "pending"]
+        return pending[-1] if pending else None
 
     def allowed_now(self, for_model: bool = True) -> list[str]:
         out = []
@@ -704,8 +703,15 @@ class Backend:
             return {"proposal": prop, "llm": {"state": self.llm_mgr.state, "message": self.llm_mgr.message}}
 
     def propose_next(self) -> dict | None:
-        """Rules-based suggestion (no model). Also the fallback if the model is down."""
+        """Rules-based suggestion (no model). Also the fallback if the model is down.
+
+        If a card is already waiting, return that same proposal. A second Next click must not mint a new
+        id and invalidate the card the user is reading.
+        """
         with self.lock:
+            existing = self._pending_proposal()
+            if existing:
+                return existing.view(self.clock())
             if self.llm_mgr.download_info() and self.llm_mgr.state == "model_missing":
                 return self._make_proposal("download_model", {}, "rules").view(self.clock())
             for n in self.allowed_now(for_model=True):

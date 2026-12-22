@@ -135,24 +135,26 @@ def test_decline_blocks_approve(make):
     assert b.ex.calls == []
 
 
-def test_proposal_expires(make):
+def test_open_approval_card_does_not_expire_after_ten_minutes(make):
     clk = __import__("conftest").Clock()
     b = confirmed(make, clock=clk)
     p = b.propose_next()
-    clk.t += be.PROPOSAL_TTL_S + 1
-    with pytest.raises(be.PolicyError):
-        b.approve(p["id"])
-    assert b.ex.calls == []
+    clk.t += 601
+    assert [x["id"] for x in b.state()["pending"]] == [p["id"]]
+    b.approve(p["id"])
+    wait_job(b)
+    assert len(b.ex.calls) == 1
 
 
-def test_new_proposal_supersedes_old(make):
+def test_next_returns_the_existing_pending_proposal(make):
     b = confirmed(make)
     p1 = b.propose_next()
     p2 = b.propose_next()
-    with pytest.raises(be.PolicyError):
-        b.approve(p1["id"])
-    b.approve(p2["id"])
+    assert p2["id"] == p1["id"]
+    assert [x["id"] for x in b.state()["pending"]] == [p1["id"]]
+    b.approve(p1["id"])
     wait_job(b)
+    assert len(b.ex.calls) == 1
 
 
 def test_tampered_scan_plan_rejected_at_approve(make):

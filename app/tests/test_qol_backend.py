@@ -80,8 +80,8 @@ def test_network_change_after_confirm_blocks_new_proposals_and_approvals(make):
     ssid[0] = "CoffeeShop"
     with pytest.raises(PolicyError, match="locked to your home network"):
         b.approve(p["id"])
-    with pytest.raises(PolicyError, match="locked to your home network"):
-        b.propose_next()
+    again = b.propose_next()
+    assert again["id"] == p["id"]
     assert b.ex.calls == []
 
 

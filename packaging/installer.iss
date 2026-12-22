@@ -4,7 +4,7 @@
 #define MyAppName "Home Castle"
 ; Fallback version for local builds. CI passes /DMyAppVersion from app/main.py APP_VERSION.
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.6"
+  #define MyAppVersion "0.1.7"
 #endif
 #define MyAppExe "HomeCastle.exe"
 

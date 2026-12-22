@@ -6,6 +6,7 @@ function hhLog(event, detail) { if (window.hhClientLog) window.hhClientLog(event
 function hhShowBootError(text) { if (window.hhShowBootError) window.hhShowBootError(text); }
 function hhHideBootError() { const b = $("booterror"); if (b) b.className = "card hidden"; }
 let state = null, lastHistoryLen = -1, lastChipKey = "", lastError = null, overlay = null, overlayData = null;
+let approvalBusy = false, nextBusy = false;
 const localNotes = [], openTech = new Set(), explained = {}, cardKeys = {}, spotDraft = {}, notSure = new Set();
 const $ = (id) => document.getElementById(id);
 
@@ -150,7 +151,13 @@ async function sendText(text) {
 }
 function send() { const inp = $("msg"); const t = inp.value.trim(); if (!t) return; inp.value = ""; sendText(t); }
 async function doNext() {
+  if (nextBusy) return;
+  nextBusy = true;
+  const nextBtn = $("next");
+  if (nextBtn) nextBtn.disabled = true;
   try { const r = await api("/api/next", {}); if (!r.proposal) addMsg("note", "No step is available right now. Confirm your home network first, set up the AI helper, or everything allowed has already run."); } catch (e) { fail(e); }
+  nextBusy = false;
+  if (nextBtn) nextBtn.disabled = false;
   refresh();
 }
 
@@ -168,23 +175,61 @@ function aboutBody() {
     el("div", { class: "ok" }, "It DOES"), ul(["Looks at the devices on your own home network and shows them in plain words.", "Points out simple things worth fixing, and explains what they mean at home.", "Remembers names you give your devices, and shows what changed since last time.", "Runs a small AI helper on this PC. Nothing leaves your computer.", "Shows what it will do and waits for your Approve click before every look around."]),
     el("div", { class: "bad" }, "It NEVER"), ul(["Scans the internet, or any network that is not your saved home network.", "Changes your router or any device. It only looks.", "Tries passwords or breaks into anything.", "Sends your data anywhere. No tracking. The only internet use is downloading the AI helper once, after you approve.", "Lets the AI helper run anything. The helper can only suggest; you click Approve."]));
 }
+function pendingCardKey(pend) {
+  return (pend || []).map((p) => [p.id, p.action, p.title, p.plain, p.command, p.origin, p.target_count, p.kind]);
+}
+function lookScopeLine(p) {
+  if (p.action === "inventory_discovery" || (p.kind === "scan" && p.action !== "inventory_ports" && p.action !== "verify_check"))
+    return "This look stays on your home network.";
+  if (p.target_count) return "This look stays on your home network. Devices in this step: " + p.target_count;
+  return "";
+}
+function setApprovalButtons(approveBtn, declineBtn, running) {
+  approveBtn.disabled = !!running;
+  declineBtn.disabled = !!running;
+  approveBtn.textContent = running ? "Running..." : "Approve and run";
+}
+async function decideProposal(p, approve, approveBtn, declineBtn) {
+  if (approvalBusy) return;
+  approvalBusy = true;
+  setApprovalButtons(approveBtn, declineBtn, true);
+  try {
+    if (approve) await api("/api/approve", { id: p.id, elevated: false });
+    else await api("/api/decline", { id: p.id });
+  } catch (e) {
+    const stale = approve && /no longer pending/i.test((e && e.message) || "");
+    if (stale) {
+      try { state = await api("/api/state"); } catch (_) { /* keep the original error path below */ }
+      const stillPending = !!(state && (state.pending || []).some((x) => x.id === p.id));
+      const jobStarted = !!(state && state.job && (state.job.status === "running" || state.job.status === "done"));
+      if (stillPending && !jobStarted) fail(e);
+    } else fail(e);
+  } finally {
+    approvalBusy = false;
+    refresh();
+  }
+}
 function renderApprovals() {
   const pend = state.pending;
-  setCard("approvals", [pend, techKey("approvals"), state.job.status], (ap) => {
+  setCard("approvals", [pendingCardKey(pend), techKey("approvals"), state.job.status, approvalBusy], (ap) => {
     ap.className = "card" + (pend.length ? " approval" : "");
     if (!pend.length) { ap.append(el("h2", null, "Approvals"), el("div", { class: "mut" }, "Nothing waiting. Every step shows up here first, so you can Approve or Decline.")); return; }
     ap.append(el("h2", null, "Your approval is needed"));
     pend.forEach((p) => {
-      ap.append(el("div", { class: "big" }, p.title), el("div", null, p.plain || ""));
-      ap.append(el("div", { class: "mut" }, "What will happen:"), el("div", null, p.plain || p.command));
+      ap.append(el("div", { class: "big" }, p.title));
+      ap.append(el("div", { class: "mut" }, "What will happen:"), el("div", null, p.plain || p.command || ""));
       const tb = [];
-      if (p.target_count) tb.push(el("div", null, "This look stays on your home network. Devices in this step: " + p.target_count));
+      const scope = lookScopeLine(p);
+      if (scope) tb.push(el("div", null, scope));
       const who = p.origin === "model" ? "the AI helper" : p.origin === "rules" ? "Home Castle" : "you";
-      tb.push(el("div", { class: "mut" }, "Suggested by " + who + ". This card expires in " + p.expires_in_s + " seconds."));
+      tb.push(el("div", { class: "mut" }, "Suggested by " + who + "."));
       ap.append(tech("approvals", ...tb));
-      ap.append(el("div", { class: "row" },
-        el("button", { onclick: () => act(() => api("/api/approve", { id: p.id, elevated: false })) }, "Approve and run"),
-        el("button", { class: "secondary", onclick: () => act(() => api("/api/decline", { id: p.id })) }, "Decline")));
+      const approveBtn = el("button", null, approvalBusy ? "Running..." : "Approve and run");
+      const declineBtn = el("button", { class: "secondary" }, "Decline");
+      approveBtn.onclick = () => decideProposal(p, true, approveBtn, declineBtn);
+      declineBtn.onclick = () => decideProposal(p, false, approveBtn, declineBtn);
+      if (approvalBusy) setApprovalButtons(approveBtn, declineBtn, true);
+      ap.append(el("div", { class: "row" }, approveBtn, declineBtn));
     });
   });
 }
