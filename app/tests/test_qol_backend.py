@@ -386,6 +386,24 @@ def test_offline_indicator_flips_only_while_downloading(make):
     assert b.status()["offline"]["offline"] is True
 
 
+def test_repeated_state_polls_reuse_cached_network_probes(make):
+    calls = {"ssid": 0, "vpn": 0}
+
+    def ssid():
+        calls["ssid"] += 1
+        return "HomeWifi"
+
+    def vpn():
+        calls["vpn"] += 1
+        return []
+
+    b = make(ssid_fn=ssid, vpn_fn=vpn)
+    b.state()
+    b.state()
+    b.state()
+    assert calls == {"ssid": 1, "vpn": 1}
+
+
 def test_status_block_shows_ssid_cidr_tools_and_home_state(make):
     b = make()
     s = b.status()

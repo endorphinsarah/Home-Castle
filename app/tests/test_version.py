@@ -19,3 +19,14 @@ def test_installer_fallback_version_matches_app_version():
     assert match, "installer.iss is missing the MyAppVersion fallback"
     assert match.group(1) == main.APP_VERSION
     assert VERSION_RE.fullmatch(match.group(1))
+
+
+def test_installer_uninstall_from_windows_settings_is_quiet():
+    iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
+    assert "CloseApplications=force" in iss
+    assert "AppMutex=HomeCastleAppMutex" in iss
+    assert "CurStepChanged" in iss and "ssPostInstall" in iss
+    assert "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" in iss
+    assert "UninstallString" in iss
+    assert "HKCU" in iss
+    assert main.APP_MUTEX_NAME == "HomeCastleAppMutex"

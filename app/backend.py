@@ -42,10 +42,12 @@ import netinfo
 import reminder as remmod
 import report as reportmod
 import settings as settmod
+import winproc
 from errors import PolicyError
 from scope import ScopeError, parse_locked_network, require_targets
 
 PROPOSAL_TTL_S = 600
+PROBE_CACHE_TTL_S = 60.0
 
 
 class Cancelled(Exception):
@@ -178,17 +180,17 @@ def _taskkill_tree(pid: int, force: bool) -> None:
     cmd = ["taskkill", "/PID", str(int(pid)), "/T"]
     if force:
         cmd.append("/F")
-    subprocess.run(cmd, capture_output=True, timeout=20, shell=False)
+    winproc.run(cmd, capture_output=True, timeout=20, shell=False)
 
 
 def run_command(argv: list[str], elevated: bool, log_path: Path, timeout: int = 1800, on_proc=None) -> int:
     """Runs argv without a shell. on_proc(proc) lets the caller kill the child (Cancel button)."""
     if elevated and sys.platform == "win32":
         return _run_elevated_windows(argv, timeout)
-    extra = {"start_new_session": True} if sys.platform != "win32" else {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
+    extra = {"start_new_session": True} if sys.platform != "win32" else {}
     diaglog.log("INFO", "subprocess_start", command=Path(argv[0]).name if argv else "", argc=len(argv), elevated=elevated)
     try:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, shell=False, **extra)
+        proc = winproc.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, shell=False, **extra)
     except OSError as e:
         diaglog.exception("subprocess_launch_failed", e, command=Path(argv[0]).name if argv else "")
         raise
@@ -392,6 +394,7 @@ class Backend:
         self.new_keys: set[str] = set()
         self._locked_ident: dict | None = None
         self._net_cache: dict = {}
+        self._net_cache_lock = threading.RLock()
         self._apply_settings()
 
     # ----- helpers -----
@@ -417,14 +420,16 @@ class Backend:
         if self._cancel.is_set():
             stop_process(proc)
 
-    def _cached(self, key: str, fn, ttl: float = 15.0):
-        t = time.monotonic()
-        hit = self._net_cache.get(key)
-        if hit and t - hit[0] < ttl:
-            return hit[1]
-        v = fn()
-        self._net_cache[key] = (t, v)
-        return v
+    def _cached(self, key: str, fn, ttl: float = PROBE_CACHE_TTL_S):
+        """Reuse network/VPN/Wi-Fi probe results. UI polls /api/state every 1.5s; probes must not re-run that often."""
+        with self._net_cache_lock:
+            t = time.monotonic()
+            hit = self._net_cache.get(key)
+            if hit and t - hit[0] < ttl:
+                return hit[1]
+            v = fn()
+            self._net_cache[key] = (time.monotonic(), v)
+            return v
 
     def _arp(self) -> str:
         return self._arp_text if self._arp_text is not None else self._cached("arp", netinfo.read_arp_text)
@@ -834,7 +839,7 @@ class Backend:
             if sys.platform != "win32":
                 p.status = "error"
                 raise PolicyError("Scheduled reminders are only supported on Windows.")
-            runner = subprocess.run
+            runner = winproc.run
         remmod.check_argv(p.argv, self.data_dir)
         cp = runner(p.argv, capture_output=True, text=True, timeout=60, shell=False)
         if cp.returncode != 0:
@@ -1403,7 +1408,10 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
             self.end_headers()
             self.wfile.write(body)
             path = (self.path or "").split("?", 1)[0]
-            diaglog.log("INFO" if code < 400 else "WARN", "http", method=self.command, path=path, status=code, content_type=ctype)
+            quiet_poll = self.command == "GET" and path == "/api/state" and code == 200
+            quiet_icon = path == "/favicon.ico" and code < 400
+            if not quiet_poll and not quiet_icon:
+                diaglog.log("INFO" if code < 400 else "WARN", "http", method=self.command, path=path, status=code, content_type=ctype)
 
         def _json(self, code, obj):
             self._send(code, json.dumps(obj).encode("utf-8"))
@@ -1441,6 +1449,8 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
                     if not self._auth():
                         return self._fail(401, "bad token", "http_unauthorized")
                     return self._json(200, api.backend.state())
+                if path == "/favicon.ico":
+                    return self._send(204, b"", "image/x-icon")
                 diaglog.log("WARN", "http_404", method="GET", path=path)
                 return self._json(404, {"error": "not found"})
             except Exception as e:

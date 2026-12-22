@@ -88,6 +88,7 @@ def test_static_page_has_csp_and_no_external_resources(server):
     assert b"<\\/script>" not in body and b'<script src="/app.js"></script>' in body
     assert call(srv, "GET", "/etc/passwd")[0] == 404
     assert call(srv, "GET", "/../backend.py")[0] == 404
+    assert call(srv, "GET", "/favicon.ico")[0] == 204
 
 
 def test_static_assets_have_explicit_mime_types_even_if_registry_is_wrong(server, monkeypatch):
@@ -111,6 +112,7 @@ def test_client_log_and_state_bootstrap(server):
     assert st == 200 and json.loads(out)["ok"] is True
     log = (b.data_dir / "logs" / "app.log").read_text(encoding="utf-8")
     assert "client_ui_booted" in log and "cards_rendered" in log
+    assert "path=/api/state status=200" not in log
 
 
 def test_full_flow_over_http_and_policy_errors_are_400(server):
@@ -128,3 +130,16 @@ def test_full_flow_over_http_and_policy_errors_are_400(server):
     assert call(srv, "POST", "/api/approve", {"id": pid}, headers=H)[0] == 400       # no replay
     st, _, out = call(srv, "GET", "/api/state", headers=H)
     assert st == 200 and json.loads(out)["locked_subnet"] == "192.168.1.0/24"
+
+
+def test_favicon_is_no_content_and_state_polls_are_not_logged(server):
+    b, srv = server
+    diaglog = __import__("diaglog")
+    diaglog.init(b.data_dir)
+    assert call(srv, "GET", "/favicon.ico")[0] == 204
+    assert call(srv, "GET", "/api/state", headers={"X-HH-Token": TOKEN})[0] == 200
+    assert call(srv, "GET", "/api/state", headers={"X-HH-Token": TOKEN})[0] == 200
+    log = (b.data_dir / "logs" / "app.log").read_text(encoding="utf-8")
+    assert "http_404" not in log
+    assert "path=/favicon.ico" not in log
+    assert "path=/api/state status=200" not in log

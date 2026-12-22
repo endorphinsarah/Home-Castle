@@ -27,10 +27,32 @@ from single_instance import InstanceLock
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 APP_NAME = "Home Castle"
+APP_MUTEX_NAME = "HomeCastleAppMutex"
+_APP_MUTEX = None
 # Permanent releases are X.Y.Z with a single-digit patch (0..9) and no -alpha suffix.
 # Each new release increments the patch by 1; after 0.1.9 the next version is 0.2.0.
-APP_VERSION = "0.1.1"
+APP_VERSION = "0.1.2"
 UI_ASSETS = ("index.html", "app.js", "boot.js", "style.css")
+
+
+def hold_app_mutex() -> None:
+    """Keep a named Windows mutex so the installer/uninstaller can see that Home Castle is running."""
+    global _APP_MUTEX
+    if sys.platform != "win32" or _APP_MUTEX is not None:
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, False, APP_MUTEX_NAME)
+        if handle:
+            _APP_MUTEX = handle
+            diaglog.log("INFO", "app_mutex_held", name=APP_MUTEX_NAME)
+        else:
+            diaglog.log("WARN", "app_mutex_failed", error=ctypes.get_last_error())
+    except Exception as e:
+        diaglog.exception("app_mutex_failed", e)
 
 
 def _ensure_stdio() -> None:
@@ -108,7 +130,7 @@ def selftest() -> int:
         problems.append(f"log/data dir: {e}")
     for name in ("auditlog", "backend", "chips", "devices", "diaglog", "errors", "findings", "gpu_free", "hardware", "history",
                  "inventory", "llm", "netident", "netinfo", "reminder", "report", "scope", "select_model", "settings",
-                 "single_instance", "webview"):
+                 "single_instance", "webview", "winproc"):
         try:
             __import__(name)
         except Exception as e:
@@ -302,6 +324,7 @@ def main(argv=None) -> int:
         notify("Home Castle is already open. Look for its window in the taskbar.")
         return 2
     diaglog.log("INFO", "single_instance_acquired", pid=os.getpid())
+    hold_app_mutex()
     try:
         cfg = load_config(dd)
     except Exception as e:

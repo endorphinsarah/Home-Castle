@@ -264,7 +264,7 @@ def test_windows_cancel_ends_the_process_tree(monkeypatch):
             returncode = 0
         return CP()
 
-    monkeypatch.setattr(be.subprocess, "run", fake_run)
+    monkeypatch.setattr(be.winproc, "run", fake_run)
 
     class P:
         pid = 4242

@@ -166,8 +166,8 @@ function renderFirstRun() {
 function aboutBody() {
   const ul = (items) => el("ul", { class: "list" }, ...items.map((t) => el("li", null, t)));
   return el("div", null,
-    el("div", { class: "ok" }, "It DOES"), ul(["Look at the devices on your own home network and show them in plain words.", "Point out simple things worth fixing, and explain what they mean at home.", "Remember names you give your devices, and show what changed since last time.", "Run a small AI on this PC. Nothing leaves your computer.", "Show the exact command and wait for your Approve click before every scan."]),
-    el("div", { class: "bad" }, "It NEVER"), ul(["Scan the internet, or any network that is not your saved home network.", "Change your router or any device. It only looks.", "Try passwords or break into anything.", "Send your data anywhere. No tracking. The only internet use is downloading the AI model once, after you approve.", "Let the AI run anything. The AI can only suggest; you click Approve."]));
+    el("div", { class: "ok" }, "It DOES"), ul(["Looks at the devices on your own home network and shows them in plain words.", "Points out simple things worth fixing, and explains what they mean at home.", "Remembers names you give your devices, and shows what changed since last time.", "Runs a small AI on this PC. Nothing leaves your computer.", "Shows the exact command and waits for your Approve click before every scan."]),
+    el("div", { class: "bad" }, "It NEVER"), ul(["Scans the internet, or any network that is not your saved home network.", "Changes your router or any device. It only looks.", "Tries passwords or breaks into anything.", "Sends your data anywhere. No tracking. The only internet use is downloading the AI model once, after you approve.", "Lets the AI run anything. The AI can only suggest; you click Approve."]));
 }
 function renderApprovals() {
   const pend = state.pending;

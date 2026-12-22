@@ -1,7 +1,7 @@
 """Choose a model from models_manifest.json for this hardware. Pure function: reads nothing, downloads nothing.
 
 Rules
-  1. Best GPU = the one with the most FREE VRAM (total if free is unknown).
+  1. Best GPU = the one with the most TOTAL VRAM (chosen by hardware.detect). Fit checks then use that GPU's free VRAM (total if free is unknown).
   2. Full-GPU pick: the LARGEST file where file_size + overhead (1.5 GiB) <= free VRAM.
   3. Otherwise partial offload (MoE experts / layers in system RAM): first entry in the manifest's
      partial_offload_preference whose file_size + overhead fits in (free VRAM + usable RAM), where

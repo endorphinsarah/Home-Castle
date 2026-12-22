@@ -15,11 +15,11 @@ import io
 import os
 import re
 import signal
-import subprocess
 import sys
 import time
 
 import hardware
+import winproc
 
 IS_WIN = sys.platform == "win32"
 FORCE_AFTER_S = 10
@@ -116,7 +116,7 @@ def parse_pmon(text: str) -> dict[int, dict]:
     return out
 
 
-def nvsmi_gpu_processes(run=subprocess.run) -> dict[int, dict]:
+def nvsmi_gpu_processes(run=winproc.run) -> dict[int, dict]:
     smi = hardware.find_nvidia_smi()
     if not smi:
         return {}
@@ -146,7 +146,7 @@ def list_processes() -> list[dict]:
         pass
     if IS_WIN:
         try:
-            out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=20, shell=False).stdout
+            out = winproc.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=20, shell=False).stdout
             return [{"pid": int(r[1]), "name": r[0], "exe": None, "username": None} for r in csv.reader(io.StringIO(out)) if len(r) > 1 and r[1].isdigit()]
         except Exception:
             return []
@@ -191,7 +191,7 @@ def post_wm_close(pid: int) -> int:
 
 def force_kill(pid: int) -> None:
     if IS_WIN:
-        subprocess.run(["taskkill", "/PID", str(int(pid)), "/F"], capture_output=True, timeout=20, shell=False)
+        winproc.run(["taskkill", "/PID", str(int(pid)), "/F"], capture_output=True, timeout=20, shell=False)
     else:
         os.kill(pid, signal.SIGKILL)
 

@@ -49,6 +49,24 @@ def test_detect_prefers_gpu_with_most_free_vram(monkeypatch, tmp_path):
     assert d["best_gpu"]["index"] == 0 and len(d["gpus"]) == 2
 
 
+TWO_GPUS_SMALL_FIRST = (
+    "0, NVIDIA GeForce GTX 1660 Ti, 6144, 5900\n"
+    "1, NVIDIA GeForce RTX 3070 Ti, 8192, 4000\n"
+)
+
+
+def test_detect_picks_gpu_with_highest_total_vram_not_first_index(monkeypatch, tmp_path):
+    class CP:
+        stdout = TWO_GPUS_SMALL_FIRST
+    monkeypatch.setattr(hw, "find_nvidia_smi", lambda: "nvidia-smi")
+    d = hw.detect(tmp_path, run=lambda *a, **k: CP())
+    assert len(d["gpus"]) == 2
+    assert d["gpus"][0]["vram_total_mb"] == 6144
+    assert d["best_gpu"]["index"] == 1
+    assert d["best_gpu"]["name"] == "NVIDIA GeForce RTX 3070 Ti"
+    assert d["best_gpu"]["vram_total_mb"] == 8192
+
+
 def test_ram_and_disk_are_plausible(tmp_path):
     r = hw.ram_mb()
     assert r["total_mb"] and r["total_mb"] >= r["available_mb"] > 0
