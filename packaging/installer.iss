@@ -1,10 +1,10 @@
-; Inno Setup 6 skeleton for the Home Castle PoC. Compile with:  ISCC.exe installer.iss
+; Inno Setup 6 script for Home Castle. Compile with:  ISCC.exe installer.iss
 ; Per-user install, no admin needed. It installs ONLY the app folder produced by PyInstaller.
 ; It does not install nmap, Npcap, WebView2 or the model, and it changes no network settings.
 #define MyAppName "Home Castle"
 ; Fallback version for local builds. CI passes /DMyAppVersion from app/main.py APP_VERSION.
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.2"
+  #define MyAppVersion "0.1.3"
 #endif
 #define MyAppExe "HomeCastle.exe"
 
@@ -16,7 +16,12 @@ AppPublisher=Sarah (personal build)
 ; {localappdata}\Programs stays per-user. {autopf} can land in Program Files and ask for admin.
 DefaultDirName={localappdata}\Programs\HomeCastle
 DefaultGroupName={#MyAppName}
+DisableWelcomePage=yes
+DisableDirPage=yes
 DisableProgramGroupPage=yes
+DisableReadyPage=yes
+DisableReadyMemo=yes
+DisableFinishedPage=yes
 PrivilegesRequired=lowest
 OutputDir=dist-installer
 OutputBaseFilename=HomeCastle-Setup-{#MyAppVersion}
@@ -45,6 +50,8 @@ Filename: "{app}\{#MyAppExe}"; Description: "Start Home Castle"; Flags: nowait p
 
 [UninstallDelete]
 ; Runs, results and the model live in %LOCALAPPDATA%\HomeCastle and are NOT deleted on uninstall (they are your data).
+; Remove leftover files created after install, such as selftest.log, so the install folder can disappear.
+Type: filesandordirs; Name: "{app}"
 
 [Code]
 const WebView2Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
@@ -66,30 +73,76 @@ begin
            mbInformation, MB_OK);
 end;
 
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  { Desktop shortcut stays optional and off by default; skip the extra wizard click. }
+  Result := (PageID = wpSelectTasks);
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  { Inno Setup keeps the Ready page when it would otherwise be the first visible page.
+    Auto-continue so a double-click install needs no wizard clicks. Silent CI is unchanged. }
+  if (CurPageID = wpReady) and (not WizardSilent) then
+    WizardForm.NextButton.OnClick(WizardForm.NextButton);
+end;
+
+function UninstallRegKey(): String;
+begin
+  { SetupSetting AppId keeps the doubled leading brace from Setup. ExpandConstant collapses that to one brace. }
+  Result := ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1');
+end;
+
+function FindUninstallRoot(const UninstallKey: String; var RootKey: Integer): Boolean;
+begin
+  if RegKeyExists(HKCU, UninstallKey) then
+  begin
+    RootKey := HKCU;
+    Result := True;
+  end
+  else if RegKeyExists(HKCU64, UninstallKey) then
+  begin
+    RootKey := HKCU64;
+    Result := True;
+  end
+  else if RegKeyExists(HKCU32, UninstallKey) then
+  begin
+    RootKey := HKCU32;
+    Result := True;
+  end
+  else
+    Result := False;
+end;
+
 procedure MakeUninstallQuiet();
 var
-  UninstallKey, UninstallString, QuietFlags: String;
+  UninstallKey, QuietCmd, Stored: String;
+  RootKey: Integer;
 begin
-  { Per-user install: Apps & Features reads the HKCU uninstall key. }
-  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1';
-  QuietFlags := ' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART';
-  if not RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString) then
-    RaiseException('Could not read the Home Castle uninstall command.');
-  if Pos('/VERYSILENT', Uppercase(UninstallString)) = 0 then
-    UninstallString := UninstallString + QuietFlags;
-  if not RegWriteStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString) then
-    RaiseException('Could not save the quiet uninstall command.');
-  if not RegWriteStringValue(HKCU, UninstallKey, 'QuietUninstallString', UninstallString) then
-    RaiseException('Could not save the quiet uninstall command for Windows Settings.');
-  if (not RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', UninstallString)) or
-     (Pos('/VERYSILENT', Uppercase(UninstallString)) = 0) or
-     (Pos('/SUPPRESSMSGBOXES', Uppercase(UninstallString)) = 0) or
-     (Pos('/NORESTART', Uppercase(UninstallString)) = 0) then
-    RaiseException('Quiet uninstall flags were not stored.');
+  { Per-user install: Apps & Features reads the HKCU uninstall key.
+    Inno Setup writes that key after [Registry], near the end of install, so this
+    runs from ssPostInstall / ssDone. A miss here must never abort Setup. }
+  UninstallKey := UninstallRegKey();
+  QuietCmd := '"' + ExpandConstant('{uninstallexe}') + '" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART';
+  if not FindUninstallRoot(UninstallKey, RootKey) then
+  begin
+    Log('Home Castle uninstall registry key was not found at ' + UninstallKey);
+    Exit;
+  end;
+  if not RegWriteStringValue(RootKey, UninstallKey, 'UninstallString', QuietCmd) then
+    Log('Could not save the quiet uninstall command.');
+  if not RegWriteStringValue(RootKey, UninstallKey, 'QuietUninstallString', QuietCmd) then
+    Log('Could not save the quiet uninstall command for Windows Settings.');
+  if RegQueryStringValue(RootKey, UninstallKey, 'UninstallString', Stored) then
+    Log('Quiet uninstall command: ' + Stored)
+  else
+    Log('Quiet uninstall command was written, but could not be read back.');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  { ssPostInstall runs after Inno Setup creates the uninstall registry entry.
+    ssDone is a second chance if the key was not visible yet. }
+  if (CurStep = ssPostInstall) or (CurStep = ssDone) then
     MakeUninstallQuiet();
 end;

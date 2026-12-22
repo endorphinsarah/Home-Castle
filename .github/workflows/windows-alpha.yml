@@ -107,6 +107,100 @@ jobs:
           $setup = "dist-installer\HomeCastle-Setup-$($env:VERSION).exe"
           if (-not (Test-Path $setup)) { throw "Installer $setup was not built" }
 
+      - name: Smoke test installer and uninstaller
+        working-directory: packaging
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Join-Path (Get-Location) "dist-installer\HomeCastle-Setup-$($env:VERSION).exe"
+          if (-not (Test-Path $setup)) { throw "Installer $setup was not built" }
+
+          function Wait-SetupProcess($Process, $TimeoutSec, $What) {
+            if (-not $Process.WaitForExit($TimeoutSec * 1000)) {
+              try { $Process.Kill() } catch {}
+              throw "$What hung after $TimeoutSec seconds (likely waiting on a dialog)"
+            }
+            $Process.Refresh()
+            return $Process.ExitCode
+          }
+
+          $installLog = Join-Path (Get-Location) "install.log"
+          if (Test-Path $installLog) { Remove-Item $installLog -Force }
+          $installArgs = @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/LOG=$installLog"
+          )
+          $install = Start-Process -FilePath $setup -ArgumentList $installArgs -PassThru
+          $installExit = Wait-SetupProcess $install 180 "Installer"
+          if ($null -eq $installExit -or $installExit -ne 0) {
+            if (Test-Path $installLog) { Get-Content $installLog -Raw }
+            throw "Installer failed with exit code $installExit"
+          }
+
+          $installDir = Join-Path $env:LOCALAPPDATA "Programs\HomeCastle"
+          $appExe = Join-Path $installDir "HomeCastle.exe"
+          $uninsExe = Join-Path $installDir "unins000.exe"
+          if (-not (Test-Path $appExe)) { throw "Installed HomeCastle.exe was not found at $appExe" }
+          if (-not (Test-Path $uninsExe)) { throw "Installed unins000.exe was not found at $uninsExe" }
+
+          $uninstallRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+          $entry = Get-ChildItem $uninstallRoot | ForEach-Object {
+            Get-ItemProperty $_.PSPath
+          } | Where-Object { $_.DisplayName -like "Home Castle*" } | Select-Object -First 1
+          if (-not $entry) { throw "HKCU uninstall registry entry for Home Castle was not found" }
+          $uninstallString = [string]$entry.UninstallString
+          Write-Host "UninstallString=$uninstallString"
+          if ($uninstallString -notmatch "/VERYSILENT") { throw "UninstallString is missing /VERYSILENT: $uninstallString" }
+          if ($uninstallString -notmatch "/SUPPRESSMSGBOXES") { throw "UninstallString is missing /SUPPRESSMSGBOXES: $uninstallString" }
+
+          $selftest = Start-Process -FilePath $appExe -ArgumentList "--selftest" -PassThru -WorkingDirectory $installDir
+          $selftestExit = Wait-SetupProcess $selftest 60 "Installed selftest"
+          $selftestLog = Join-Path $installDir "selftest.log"
+          if (Test-Path $selftestLog) { Get-Content $selftestLog -Raw }
+          if ($null -eq $selftestExit -or $selftestExit -ne 0) {
+            throw "Installed selftest failed with exit code $selftestExit"
+          }
+
+          # Run the exact registry UninstallString. cmd /s /c preserves the embedded quotes.
+          # Inno's unins000.exe copies itself to %TEMP%, starts that copy, and exits immediately,
+          # so wait for the temp uninstaller to finish and for the install folder to disappear.
+          $uninstallPsi = New-Object System.Diagnostics.ProcessStartInfo
+          $uninstallPsi.FileName = Join-Path $env:SystemRoot "System32\cmd.exe"
+          $uninstallPsi.Arguments = "/d /s /c `"$uninstallString`""
+          $uninstallPsi.UseShellExecute = $false
+          $uninstallPsi.CreateNoWindow = $true
+          $uninstall = [System.Diagnostics.Process]::Start($uninstallPsi)
+          $uninstallExit = Wait-SetupProcess $uninstall 120 "UninstallString"
+          if ($null -eq $uninstallExit -or $uninstallExit -ne 0) {
+            throw "UninstallString failed with exit code $uninstallExit"
+          }
+
+          $deadline = (Get-Date).AddSeconds(90)
+          do {
+            $uninstallers = @(Get-CimInstance Win32_Process | Where-Object {
+              $_.Name -match '^(unins\d+\.exe|_iu.*)$' -or
+              ($_.ExecutablePath -and (
+                $_.ExecutablePath -like "$installDir\*" -or
+                $_.ExecutablePath -like "$env:TEMP\_iu*" -or
+                $_.ExecutablePath -like "$env:TEMP\unins*"
+              ))
+            })
+            if (-not (Test-Path $installDir) -and $uninstallers.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 500
+          } while ((Get-Date) -lt $deadline)
+
+          if (Test-Path $installDir) {
+            Write-Host "Remaining files under ${installDir}:"
+            Get-ChildItem -Force -Recurse $installDir | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+            if ($uninstallers.Count -gt 0) {
+              Write-Host "Uninstaller processes still running:"
+              $uninstallers | Select-Object ProcessId, Name, ExecutablePath | Format-Table -AutoSize | Out-String | Write-Host
+            }
+            throw "Install directory was not removed: $installDir"
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: HomeCastle-${{ env.VERSION }}-win64
@@ -138,7 +232,7 @@ jobs:
           test -f "$exe"
           test -f "$zip"
           if gh release view "v$VERSION" >/dev/null 2>&1; then
-            echo "Release v${VERSION} already exists. Bump the version before publishing (e.g. 0.1.2 -> 0.1.3, rolling 0.1.9 -> 0.2.0)."
+            echo "Release v${VERSION} already exists. Bump the version before publishing (e.g. 0.1.3 -> 0.1.4, rolling 0.1.9 -> 0.2.0)."
             exit 1
           fi
           gh release create "v$VERSION" "$exe" "$zip" --title "$title" --notes "$notes" --target main

@@ -31,7 +31,7 @@ APP_MUTEX_NAME = "HomeCastleAppMutex"
 _APP_MUTEX = None
 # Permanent releases are X.Y.Z with a single-digit patch (0..9) and no -alpha suffix.
 # Each new release increments the patch by 1; after 0.1.9 the next version is 0.2.0.
-APP_VERSION = "0.1.2"
+APP_VERSION = "0.1.3"
 UI_ASSETS = ("index.html", "app.js", "boot.js", "style.css")
 
 
@@ -108,7 +108,7 @@ def _log_startup(dd: Path) -> None:
 
 
 def _http_get(port: int, path: str, token: str | None = None):
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     headers = {"Host": f"127.0.0.1:{port}"}
     if token:
         headers["X-HH-Token"] = token

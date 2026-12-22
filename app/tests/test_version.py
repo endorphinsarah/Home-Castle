@@ -25,8 +25,33 @@ def test_installer_uninstall_from_windows_settings_is_quiet():
     iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
     assert "CloseApplications=force" in iss
     assert "AppMutex=HomeCastleAppMutex" in iss
-    assert "CurStepChanged" in iss and "ssPostInstall" in iss
+    assert "CurStepChanged" in iss
+    assert "ssPostInstall" in iss
+    assert "ssDone" in iss
     assert "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" in iss
     assert "UninstallString" in iss
+    assert "QuietUninstallString" in iss
     assert "HKCU" in iss
+    assert 'ExpandConstant(\'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{#SetupSetting("AppId")}_is1\')' in iss
+    assert "RaiseException" not in iss
+    # Pascal comments end at the first closing brace, so comments must not mention GUID braces.
+    for line in iss.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            assert "{" not in stripped[1:-1]
     assert main.APP_MUTEX_NAME == "HomeCastleAppMutex"
+
+
+def test_installer_double_click_skips_wizard_pages():
+    iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
+    for directive in (
+        "DisableWelcomePage=yes",
+        "DisableDirPage=yes",
+        "DisableProgramGroupPage=yes",
+        "DisableReadyPage=yes",
+        "DisableReadyMemo=yes",
+        "DisableFinishedPage=yes",
+    ):
+        assert directive in iss
+    assert "Flags: nowait postinstall skipifsilent" in iss
+    assert 'Type: filesandordirs; Name: "{app}"' in iss
