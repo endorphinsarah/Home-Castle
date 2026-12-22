@@ -27,7 +27,9 @@ from single_instance import InstanceLock
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 APP_NAME = "Home Castle"
-APP_VERSION = "0.1.0-alpha"
+# Permanent releases are X.Y.Z with a single-digit patch (0..9) and no -alpha suffix.
+# Each new release increments the patch by 1; after 0.1.9 the next version is 0.2.0.
+APP_VERSION = "0.1.1"
 UI_ASSETS = ("index.html", "app.js", "boot.js", "style.css")
 
 

@@ -17,10 +17,10 @@ def test_logger_creates_app_log_and_masks_private_data(tmp_path, monkeypatch):
     path = diaglog.init(data)
     assert path == data / "logs" / "app.log"
     assert path.is_file()
-    diaglog.log("INFO", "startup", version="0.1.0-alpha", frozen=True)
+    diaglog.log("INFO", "startup", version="0.1.1", frozen=True)
     diaglog.log("WARN", "probe", mac="aa:bb:cc:dd:ee:ff", ssid_json='{"ssid": "HomeWifi"}', token="token=supersecret")
     text = path.read_text(encoding="utf-8")
-    assert "startup" in text and "0.1.0-alpha" in text
+    assert "startup" in text and "0.1.1" in text
     assert "aa:bb:cc:dd:ee:ff" not in text
     assert "aa:bb:cc:xx:xx:xx" in text
     assert "HomeWifi" not in text

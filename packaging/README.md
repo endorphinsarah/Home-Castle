@@ -12,4 +12,4 @@ Not bundled on purpose: Nmap and Npcap (the user installs them from the official
 
 The exe is `HomeCastle.exe`. A packaged app stores runs, models and logs in `%LOCALAPPDATA%\HomeCastle`.
 
-The Windows build is `packaging/homecastle.spec` plus `installer.iss`. GitHub Actions on `windows-latest` runs the tests, builds the folder app, and uploads `HomeCastle-alpha-win64.zip`.
+The Windows build is `packaging/homecastle.spec` plus `installer.iss`. GitHub Actions on `windows-latest` runs the tests, builds the folder app, and uploads `HomeCastle-<VERSION>-win64.zip`.
