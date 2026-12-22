@@ -2,7 +2,10 @@
 ; Per-user install, no admin needed. It installs ONLY the app folder produced by PyInstaller.
 ; It does not install nmap, Npcap, WebView2 or the model, and it changes no network settings.
 #define MyAppName "Home Castle"
-#define MyAppVersion "0.1.0-alpha"
+; Fallback version for local builds. CI passes /DMyAppVersion from app/main.py APP_VERSION.
+#ifndef MyAppVersion
+  #define MyAppVersion "0.1.1"
+#endif
 #define MyAppExe "HomeCastle.exe"
 
 [Setup]

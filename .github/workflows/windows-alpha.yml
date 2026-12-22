@@ -22,6 +22,27 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Read and validate app version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(python - <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path("app/main.py").read_text(encoding="utf-8")
+          match = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, re.M)
+          if not match:
+              sys.stderr.write("Could not read APP_VERSION from app/main.py\n")
+              sys.exit(1)
+          print(match.group(1))
+          PY
+          )"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]$ ]]; then
+            echo "Version '$VERSION' is invalid. Use X.Y.Z with a single-digit patch (0..9) and no -alpha suffix."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "App version: $VERSION"
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
@@ -64,7 +85,7 @@ jobs:
         working-directory: packaging
         shell: pwsh
         run: |
-          $zip = Join-Path (Resolve-Path ..) "HomeCastle-alpha-win64.zip"
+          $zip = Join-Path (Resolve-Path ..) "HomeCastle-$($env:VERSION)-win64.zip"
           if (Test-Path $zip) { Remove-Item $zip }
           Compress-Archive -Path .\dist\HomeCastle -DestinationPath $zip
 
@@ -81,38 +102,43 @@ jobs:
             (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
           ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
           if (-not $iscc) { throw "ISCC.exe not found" }
-          & $iscc .\installer.iss
+          & $iscc "/DMyAppVersion=$($env:VERSION)" .\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "dist-installer\HomeCastle-Setup-$($env:VERSION).exe"
+          if (-not (Test-Path $setup)) { throw "Installer $setup was not built" }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HomeCastle-alpha-win64
+          name: HomeCastle-${{ env.VERSION }}-win64
           path: |
-            HomeCastle-alpha-win64.zip
+            HomeCastle-${{ env.VERSION }}-win64.zip
             packaging/dist-installer/*.exe
           if-no-files-found: error
 
-      - name: Publish Windows alpha release
+      - name: Publish Windows release
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          exe="packaging/dist-installer/HomeCastle-Setup-0.1.0-alpha.exe"
-          zip="HomeCastle-alpha-win64.zip"
-          title="Home Castle 0.1.0-alpha (Windows)"
-          notes="$(cat <<'EOF'
-          Download **HomeCastle-Setup-0.1.0-alpha.exe** and double-click it to install Home Castle.
+          if [[ ! "${VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]$ ]]; then
+            echo "Version '${VERSION:-}' is invalid. Use X.Y.Z with a single-digit patch (0..9) and no -alpha suffix."
+            exit 1
+          fi
+          exe="packaging/dist-installer/HomeCastle-Setup-${VERSION}.exe"
+          zip="HomeCastle-${VERSION}-win64.zip"
+          title="Home Castle ${VERSION} (Windows)"
+          notes="$(cat <<EOF
+          Download **HomeCastle-Setup-${VERSION}.exe** and double-click it to install Home Castle.
           This is an early test build and isn't signed yet, so Windows may show a blue warning. Click **More info**, then **Run anyway**.
-          Portable zip: **HomeCastle-alpha-win64.zip** (unzip and double-click `HomeCastle.exe`).
+          Portable zip: **HomeCastle-${VERSION}-win64.zip** (unzip and double-click \`HomeCastle.exe\`).
           EOF
           )"
           test -f "$exe"
           test -f "$zip"
-          if gh release view v0.1.0-alpha >/dev/null 2>&1; then
-            gh release upload v0.1.0-alpha "$exe" "$zip" --clobber
-            gh release edit v0.1.0-alpha --title "$title" --notes "$notes" --prerelease
-          else
-            gh release create v0.1.0-alpha "$exe" "$zip" --title "$title" --notes "$notes" --prerelease --target main
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v${VERSION} already exists. Bump the version before publishing (e.g. 0.1.1 -> 0.1.2, rolling 0.1.9 -> 0.2.0)."
+            exit 1
           fi
+          gh release create "v$VERSION" "$exe" "$zip" --title "$title" --notes "$notes" --target main

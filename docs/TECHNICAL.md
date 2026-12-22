@@ -88,7 +88,7 @@ Yellow boxes are approval steps where the app waits for a person.
 
 Early proof of concept. Stage 1 (inventory) is built, plus a basic comparison for stage 6. Stages 2 to 5 are designed and shown as locked.
 
-- GitHub Actions on `windows-latest` builds `HomeCastle-alpha-win64.zip` (see `.github/workflows/windows-alpha.yml`). That build has not been tried on a home PC yet.
+- GitHub Actions on `windows-latest` builds `HomeCastle-<VERSION>-win64.zip` (see `.github/workflows/windows-alpha.yml`). That build has not been tried on a home PC yet.
 - The window title, exe (`HomeCastle.exe`) and data folder (`%LOCALAPPDATA%\HomeCastle`) use the name Home Castle.
 - Planned, not built yet: the castle-building progress character, the network map, a home security score, router-specific fix guides, and a separate hardware-aware installer. Hardware detection and model choice happen inside the app on first run.
 
