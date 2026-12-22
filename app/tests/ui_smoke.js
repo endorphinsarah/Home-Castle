@@ -1,12 +1,14 @@
 // Runs ui/app.js against a tiny fake DOM (no browser). Prints "SMOKE OK" when every assertion holds.
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
 class N {
-  constructor(t) { this.tag = t; this.children = []; this.attrs = {}; this.style = {}; this.className = ""; this.value = ""; this.disabled = false; this.scrollTop = 0; this.scrollHeight = 0; }
+  constructor(t) { this.tag = t; this.children = []; this.attrs = {}; this.style = {}; this.className = ""; this.value = ""; this.disabled = false; this.scrollTop = 0; this.scrollHeight = 0; this.onclick = null; }
   setAttribute(k, v) { this.attrs[k] = v; if (k === "disabled") this.disabled = true; }
   getAttribute(k) { return this.attrs[k]; }
   append(...k) { this.children.push(...k); }
   replaceChildren(...k) { this.children = [...k]; }
   get firstChild() { return this.children[0]; }
+  get textContent() { return txt(this); }
+  set textContent(v) { this.children = []; const n = new N("#text"); n.text = String(v); this.children.push(n); }
   addEventListener() {} scrollIntoView() {} remove() {} select() {}
 }
 const txt = (n) => (n.text !== undefined ? n.text : (n.children || []).map(txt).join("|"));
@@ -112,6 +114,67 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
   assert(tech && !tech.attrs.open && tech.attrs.open !== "", "technical details closed by default");
   assert(/Technical details/.test(txt(tech)) && /Choose a different helper/.test(txt(tech)), "collapsed technical details");
   assert(/Close other apps/.test(txt(ids.gpucard)) && !/graphics memory|VRAM|GiB|known_heavy|gpu_compute|PID |\.exe/i.test(txt(ids.gpucard)), "gpu card stays plain");
+
+  // 7. approval card: one explanation, no countdown, collapsed details, discovery copy, double-click sends one approve
+  const plain = "Look around my home network. Home Castle will find devices that are awake and note their names when it can. It only looks. It changes nothing on any device.";
+  ({ sb, ids } = await load((S) => {
+    S.settings.first_run_ack = true;
+    S.home_confirmed = true;
+    S.pending = [{ id: "abc123", action: "inventory_discovery", title: "Look around my home network", command: "Look around my home network",
+      plain, origin: "rules", target_count: 1, kind: "scan", expires_in_s: 596 }];
+  }));
+  const card = txt(ids.approvals);
+  assert.strictEqual(card.split(plain).length - 1, 1, "approval explanation appears once: " + card);
+  assert(!/expires in/i.test(card) && !/599 seconds|596 seconds/.test(card), "approval card has no countdown: " + card);
+  assert(!/Devices in this step/.test(card), "discovery card must not say Devices in this step: " + card);
+  const more = find(ids.approvals, (n) => n.tag === "details")[0];
+  assert(more && !more.attrs.open && more.attrs.open !== "", "Show more details stays collapsed");
+  assert(/Show more details/.test(txt(more)) && /This look stays on your home network/.test(txt(more)), "plain discovery details");
+  const approveCalls = [];
+  const origFetch = sb.fetch;
+  sb.fetch = async (p, o) => {
+    if (p === "/api/approve") {
+      approveCalls.push(o && o.body);
+      await new Promise((r) => setImmediate(r));
+      sb.S.pending = [];
+      sb.S.job = { status: "running", label: "Look around my home network", elapsed_s: 0 };
+      return { ok: true, json: async () => ({ id: "abc123", status: "running" }), statusText: "" };
+    }
+    if (p === "/api/next") {
+      sb.calls.push([p, o && o.body]);
+      await new Promise((r) => setImmediate(r));
+      return { ok: true, json: async () => ({ proposal: sb.S.pending[0] || null }), statusText: "" };
+    }
+    return origFetch(p, o);
+  };
+  await sb.refresh(); await sb.refresh();
+  const approveBtn = btn(ids.approvals, "Approve and run");
+  assert(approveBtn && approveBtn.onclick, "Approve and run is bound");
+  const first = approveBtn.onclick();
+  const second = approveBtn.onclick();
+  assert.strictEqual(approveBtn.disabled, true, "Approve disables immediately");
+  assert.strictEqual(approveBtn.textContent, "Running...", "Approve shows Running...");
+  await Promise.all([first, second]);
+  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+  assert.strictEqual(approveCalls.length, 1, "double-click must send one /api/approve, got " + approveCalls.length);
+  assert(!/no longer pending/i.test(txt(ids.errorcard) + txt(ids.chat)), "duplicate-fire error must not appear");
+
+  // Re-renders must not stack click handlers: one later click still sends one approve.
+  ({ sb, ids } = await load((S) => {
+    S.settings.first_run_ack = true;
+    S.pending = [{ id: "abc123", action: "inventory_discovery", title: "Look around my home network", command: "Look around my home network",
+      plain, origin: "rules", target_count: 1, kind: "scan" }];
+  }));
+  const laterCalls = [];
+  const fetch2 = sb.fetch;
+  sb.fetch = async (p, o) => {
+    if (p === "/api/approve") { laterCalls.push(o && o.body); sb.S.pending = []; return { ok: true, json: async () => ({}), statusText: "" }; }
+    return fetch2(p, o);
+  };
+  await sb.refresh(); await sb.refresh(); await sb.refresh();
+  btn(ids.approvals, "Approve and run").onclick();
+  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+  assert.strictEqual(laterCalls.length, 1, "click handler stays bound once across re-renders");
 
   console.log("SMOKE OK");
 })().catch((e) => { console.error("SMOKE FAIL:", e && e.stack || e); process.exit(1); });

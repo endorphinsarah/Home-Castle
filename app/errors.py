@@ -90,10 +90,40 @@ def classify(text) -> str:
     return "unknown"
 
 
-def details_text(code: str, raw: str, app_version: str = "poc") -> str:
+_APP_VERSION = ""
+
+
+def set_app_version(version: str) -> None:
+    global _APP_VERSION
+    _APP_VERSION = str(version or "")
+
+
+def current_app_version() -> str:
+    """Release version for copied error reports. Prefer the already-loaded entry module so a frozen exe is not imported twice."""
+    if _APP_VERSION:
+        return _APP_VERSION
+    import sys
+    for name in ("main", "__main__"):
+        mod = sys.modules.get(name)
+        ver = getattr(mod, "APP_VERSION", None) if mod is not None else None
+        if ver:
+            return str(ver)
+    try:
+        from pathlib import Path
+        text = Path(__file__).with_name("main.py").read_text(encoding="utf-8")
+        match = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, re.M)
+        if match:
+            return match.group(1)
+    except OSError:
+        pass
+    return "unknown"
+
+
+def details_text(code: str, raw: str, app_version: str | None = None) -> str:
     """What the Copy details button copies. No tokens, no scan data, no MAC addresses."""
     raw = re.sub(r"(?i)\b([0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2})[:-][0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2}\b", r"\1:xx:xx:xx", str(raw or ""))
-    return "\n".join([f"Home Castle {app_version}", f"time: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
+    ver = app_version if app_version is not None else current_app_version()
+    return "\n".join([f"Home Castle {ver}", f"time: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
                       f"system: {platform.system()} {platform.release()}", f"code: {code}", f"message: {raw[:800]}"])
 
 

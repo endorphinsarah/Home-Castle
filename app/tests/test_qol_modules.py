@@ -49,6 +49,15 @@ def test_friendly_has_details_to_copy_with_macs_masked_and_no_token():
     assert f["code"] == "scan_failed" and "aa:bb:cc:xx:xx:xx" in f["details"] and "dd:ee:ff" not in f["details"] and "code: scan_failed" in f["details"]
 
 
+def test_error_report_header_uses_real_app_version_not_poc():
+    import main
+    f = er.friendly("The look around did not finish")
+    assert f["details"].startswith("Home Castle " + main.APP_VERSION)
+    assert "Home Castle poc" not in f["details"]
+    assert main.APP_VERSION == "0.1.7"
+    assert "poc" not in f["details"].splitlines()[0].lower()
+
+
 def test_self_check_levels_and_first_fix():
     ok = er.self_check({"model_state": "ready", "model_message": "m", "subnets_found": True, "home_status": "match", "vpn": [], "disk_free_gb": 50})
     assert ok["overall"] == "ok" and ok["first_fix"] is None

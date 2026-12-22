@@ -132,6 +132,44 @@ def test_full_flow_over_http_and_policy_errors_are_400(server):
     assert st == 200 and json.loads(out)["locked_subnet"] == "192.168.1.0/24"
 
 
+def test_next_is_idempotent_while_a_card_is_pending(server):
+    b, srv = server
+    H = {"X-HH-Token": TOKEN}
+    assert call(srv, "POST", "/api/home/confirm", {"index": 0}, headers=H)[0] == 200
+    st, _, out = call(srv, "POST", "/api/next", {}, headers=H)
+    first = json.loads(out)["proposal"]
+    assert st == 200 and first and first["id"]
+    st, _, out = call(srv, "POST", "/api/next", {}, headers=H)
+    second = json.loads(out)["proposal"]
+    assert st == 200 and second["id"] == first["id"]
+    st, _, out = call(srv, "GET", "/api/state", headers=H)
+    pending = json.loads(out)["pending"]
+    assert [p["id"] for p in pending] == [first["id"]]
+    assert b.ex.calls == []
+
+
+def test_concurrent_approve_runs_the_scan_once(server):
+    b, srv = server
+    H = {"X-HH-Token": TOKEN}
+    assert call(srv, "POST", "/api/home/confirm", {"index": 0}, headers=H)[0] == 200
+    pid = json.loads(call(srv, "POST", "/api/next", {}, headers=H)[2])["proposal"]["id"]
+    results = []
+
+    def go():
+        results.append(call(srv, "POST", "/api/approve", {"id": pid}, headers=H)[0])
+
+    threads = [threading.Thread(target=go), threading.Thread(target=go)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert 200 in results
+    from conftest import wait_job
+    job = wait_job(b)
+    assert job["status"] == "done", job
+    assert len(b.ex.calls) == 1
+
+
 def test_favicon_is_no_content_and_state_polls_are_not_logged(server):
     b, srv = server
     diaglog = __import__("diaglog")

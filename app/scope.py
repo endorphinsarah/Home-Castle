@@ -22,7 +22,7 @@ def parse_locked_network(text: str, min_prefix: int = 22, max_prefix: int = 30) 
     except ValueError as e:
         raise ScopeError(f"'{text}' is not a valid canonical IPv4 network ({e}).") from None
     if net.version != 4:
-        raise ScopeError("Only IPv4 is supported in this PoC.")
+        raise ScopeError("Only IPv4 home networks are supported.")
     if not any(net.subnet_of(block) for block in RFC1918):
         raise ScopeError(f"{net} is not inside private RFC1918 space (10/8, 172.16/12, 192.168/16). Public addresses are never scanned.")
     if net.prefixlen < min_prefix:
