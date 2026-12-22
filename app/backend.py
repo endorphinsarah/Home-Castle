@@ -718,12 +718,14 @@ class Backend:
 
     # ----- jobs -----
     def _previous_seconds(self, action: str):
-        for d in sorted([d for d in self.runs_dir.iterdir() if d.is_dir() and d.name < (self.run_id or "~")], reverse=True)[:3]:
+        for d in sorted([d for d in self.runs_dir.iterdir() if d.is_dir() and d.name < (self.run_id or "~")], reverse=True):
             try:
                 for line in reversed((d / "ledger.jsonl").read_text(encoding="utf-8").splitlines()):
                     r = json.loads(line)
                     if r.get("event") in ("scan_finished", "nmap_finished") and r.get("action") == action and r.get("exit_code", 0) == 0:
-                        return float(r["seconds"])
+                        seconds = float(r["seconds"])
+                        if seconds > 0:
+                            return seconds
             except (OSError, ValueError, KeyError):
                 continue
         return None
@@ -731,7 +733,7 @@ class Backend:
     def _estimate(self, p: Proposal) -> dict:
         """Rough time estimate shown with the progress bar. Uses your last scan if there is one, else a plain guess."""
         prev = self._previous_seconds(p.action)
-        if prev:
+        if prev is not None:
             return {"seconds": max(5, int(prev * 1.2)), "basis": "your last scan"}
         n = len(self.discovered)
         guess = {"inventory_discovery": max(12, (self.locked_net.num_addresses // 16) if self.locked_net else 20), "inventory_ports": 8 + 2 * n, "verify_check": 5}.get(p.action, 20)

@@ -274,6 +274,11 @@ def test_scan_progress_has_time_estimate_and_uses_last_run_when_known(make, tmp_
     assert j["estimate"]["basis"] == "a rough guess" and j["estimate"]["seconds"] >= 12 and j["cancellable"] is True
     gate.set()
     wait_job(b)
+    # Drop the just-finished run so a 0-second fake scan cannot hide the planted previous timing.
+    if b.run_dir and b.run_dir.is_dir():
+        for child in b.run_dir.iterdir():
+            child.unlink()
+        b.run_dir.rmdir()
     old = tmp_path / "runs" / "20200101-000000"
     old.mkdir(parents=True)
     (old / "ledger.jsonl").write_text(json.dumps({"event": "scan_finished", "action": "inventory_discovery", "exit_code": 0, "seconds": 50.0}) + "\n")
