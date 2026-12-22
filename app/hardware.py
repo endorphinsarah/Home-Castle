@@ -54,8 +54,20 @@ def gpus_from_nvidia_smi(run=subprocess.run) -> list[dict]:
         return []
     try:
         cp = run([smi] + NVSMI_QUERY, capture_output=True, text=True, timeout=20, shell=False)
-        return parse_nvidia_smi_csv(cp.stdout)
-    except Exception:
+        gpus = parse_nvidia_smi_csv(cp.stdout)
+        if not gpus:
+            try:
+                import diaglog
+                diaglog.log("WARN", "nvidia_smi_empty", stderr=(cp.stderr or "")[:200], stdout=(cp.stdout or "")[:200])
+            except Exception:
+                pass
+        return gpus
+    except Exception as e:
+        try:
+            import diaglog
+            diaglog.exception("nvidia_smi_failed", e)
+        except Exception:
+            pass
         return []
 
 
@@ -114,7 +126,12 @@ def ram_mb() -> dict:
                 k, v = line.split(":", 1)
                 info[k] = int(v.split()[0]) // 1024
         return {"total_mb": info["MemTotal"], "available_mb": info.get("MemAvailable", info["MemTotal"])}
-    except Exception:
+    except Exception as e:
+        try:
+            import diaglog
+            diaglog.exception("ram_read_failed", e)
+        except Exception:
+            pass
         return {"total_mb": None, "available_mb": None}
 
 
@@ -125,13 +142,30 @@ def free_disk_bytes(path) -> int | None:
         while p and not os.path.exists(p):
             p = os.path.dirname(p)
         return shutil.disk_usage(p or ".").free
-    except Exception:
+    except Exception as e:
+        try:
+            import diaglog
+            diaglog.exception("disk_read_failed", e)
+        except Exception:
+            pass
         return None
 
 
 def detect(models_dir=".", run=subprocess.run, registry=registry_reader) -> dict:
     gpus = gpus_from_nvidia_smi(run)
+    method = "nvidia-smi" if gpus else None
     if not gpus and IS_WIN:
         gpus = gpus_from_registry(registry)
+        method = "registry" if gpus else method
+    try:
+        import diaglog
+        best = max(gpus, key=lambda g: (g["vram_free_mb"] if g["vram_free_mb"] is not None else g["vram_total_mb"]), default=None)
+        diaglog.log("INFO", "hardware_detect", method=method or "none", gpu_count=len(gpus),
+                    gpu=(best or {}).get("name"), vram_total_mb=(best or {}).get("vram_total_mb"),
+                    ram_mb=ram_mb().get("total_mb"), free_disk_bytes=free_disk_bytes(models_dir))
+        if not gpus:
+            diaglog.log("WARN", "gpu_not_detected", detail="nvidia-smi and registry returned no GPU")
+    except Exception:
+        pass
     best = max(gpus, key=lambda g: (g["vram_free_mb"] if g["vram_free_mb"] is not None else g["vram_total_mb"]), default=None)
     return {"gpus": gpus, "best_gpu": best, "ram": ram_mb(), "free_disk_bytes": free_disk_bytes(models_dir)}

@@ -29,6 +29,7 @@ else:
 hidden = [
     "webview",
     "webview.platforms.edgechromium",
+    "diaglog",
     "webview.platforms.winforms",
     "hardware",
     "select_model",
@@ -45,6 +46,7 @@ hidden = [
     "auditlog",
     "reminder",
     "single_instance",
+    "diaglog",
     "chips",
     "inventory",
     "llm",
@@ -62,7 +64,7 @@ for pkg in ("webview", "clr_loader", "pythonnet"):
         print(f"WARNING: could not collect submodules for {pkg}: {exc}")
 
 binaries = []
-for pkg in ("pythonnet", "clr_loader"):
+for pkg in ("pythonnet", "clr_loader", "webview"):
     try:
         binaries += collect_dynamic_libs(pkg)
     except Exception as exc:

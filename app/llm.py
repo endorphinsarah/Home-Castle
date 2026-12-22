@@ -317,11 +317,21 @@ class LlamaServer:
         t0 = time.time()
         while time.time() - t0 < timeout:
             if self.proc and self.proc.poll() is not None:
+                try:
+                    import diaglog
+                    diaglog.log("ERROR", "llama_server_crash", exit_code=self.proc.returncode)
+                except Exception:
+                    pass
                 raise LLMError(f"llama-server exited with code {self.proc.returncode}. See {self.log_path}.")
             ok, _ = client.ready()
             if ok:
                 return
             time.sleep(1.5)
+        try:
+            import diaglog
+            diaglog.log("ERROR", "llama_server_timeout")
+        except Exception:
+            pass
         raise LLMError("llama-server did not become ready in time.")
 
     def stop(self) -> None:
@@ -357,6 +367,11 @@ def find_llama_server(configured: str | None, app_dir: Path) -> str | None:
 def start_llamacpp(cfg_llama: dict, models_dir: Path, app_dir: Path, log_dir: Path) -> OpenAICompatClient:
     binary = find_llama_server(cfg_llama.get("binary"), app_dir)
     if not binary:
+        try:
+            import diaglog
+            diaglog.log("ERROR", "llama_server_missing")
+        except Exception:
+            pass
         raise LLMError("llama-server not found. Put llama-server(.exe) in the app's 'llama' folder or set llama_cpp.binary in config.")
     model = cfg_llama.get("model_path") or str(models_dir / cfg_llama["model_file"])
     if not os.path.isfile(model):
@@ -425,10 +440,32 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
         free = free_bytes if free_bytes is not None else hardware.free_disk_bytes(models_dir)
         need = max(0, size - have) + 2 * 2**30
         if free is not None and free < need:
+            try:
+                import diaglog
+                diaglog.log("ERROR", "model_download_disk", free=free, need=need)
+            except Exception:
+                pass
             raise LLMError(f"Not enough free disk space: need about {need / 1e9:.1f} GB more, only {free / 1e9:.1f} GB free.")
     req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
-    with opener(req, timeout=60) as r:
-        if have and getattr(r, "status", 200) != 206:
+    try:
+        resp = opener(req, timeout=60)
+    except Exception as e:
+        try:
+            import diaglog
+            diaglog.exception("model_download_network", e)
+        except Exception:
+            pass
+        raise LLMError(f"Model download failed: {e}") from None
+    with resp as r:
+        status = getattr(r, "status", 200)
+        if status >= 400:
+            try:
+                import diaglog
+                diaglog.log("ERROR", "model_download_http", status=status)
+            except Exception:
+                pass
+            raise LLMError(f"Model download HTTP {status}")
+        if have and status != 206:
             have = 0
         mode = "ab" if have else "wb"
         total = (size or 0)
@@ -445,6 +482,11 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
     if sha256_file(part, progress).lower() != sha:
         bad = part.with_suffix(".bad")
         part.replace(bad)
+        try:
+            import diaglog
+            diaglog.log("ERROR", "model_download_checksum_mismatch")
+        except Exception:
+            pass
         raise LLMError(f"SHA-256 mismatch. The download was NOT used (kept as {bad.name}).")
     if size and part.stat().st_size != size:
         raise LLMError("Downloaded size does not match the pinned size.")
@@ -541,6 +583,11 @@ class LLMManager:
                     self.start()
         except Exception as ex:
             self.state, self.message = "error", str(ex)[:300]
+            try:
+                import diaglog
+                diaglog.exception("llm_init_failed", ex)
+            except Exception:
+                pass
 
     def download_info(self):
         e = self.entry()
@@ -573,6 +620,11 @@ class LLMManager:
                 self.state, self.message = "ready", f"llama.cpp {e['file']}"
             except Exception as ex:
                 self.state, self.message = "error", str(ex)[:300]
+                try:
+                    import diaglog
+                    diaglog.exception("llama_server_start_failed", ex)
+                except Exception:
+                    pass
                 return
         if self.cfg.get("smoke_test", True):
             self.smoke_test()

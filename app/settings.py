@@ -52,8 +52,14 @@ class Settings:
                         self.data[k] = _validate(k, v)
                     except SettingsError:
                         pass
-        except (OSError, ValueError):
+        except OSError:
             pass
+        except ValueError as e:
+            try:
+                import diaglog
+                diaglog.log("WARN", "corrupt_settings_recovered", path=str(self.path), error=str(e)[:200])
+            except Exception:
+                pass
 
     def _save(self):
         tmp = self.path.with_suffix(".tmp")

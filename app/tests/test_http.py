@@ -85,8 +85,32 @@ def test_static_page_has_csp_and_no_external_resources(server):
     csp = {k.lower(): v for k, v in h.items()}["content-security-policy"]
     assert "default-src 'none'" in csp and "script-src 'self'" in csp
     assert b"http://" not in body and b"https://" not in body.replace(b"developer.microsoft.com", b"")
+    assert b"<\\/script>" not in body and b'<script src="/app.js"></script>' in body
     assert call(srv, "GET", "/etc/passwd")[0] == 404
     assert call(srv, "GET", "/../backend.py")[0] == 404
+
+
+def test_static_assets_have_explicit_mime_types_even_if_registry_is_wrong(server, monkeypatch):
+    import mimetypes
+    monkeypatch.setattr(mimetypes, "guess_type", lambda *a, **k: ("text/plain", None))
+    _, srv = server
+    expect = {"/": "text/html", "/app.js": "application/javascript", "/boot.js": "application/javascript", "/style.css": "text/css"}
+    for path, mime in expect.items():
+        st, h, body = call(srv, "GET", path)
+        ctype = {k.lower(): v for k, v in h.items()}["content-type"]
+        assert st == 200 and body and ctype.startswith(mime), (path, st, ctype)
+
+
+def test_client_log_and_state_bootstrap(server):
+    b, srv = server
+    diaglog = __import__("diaglog")
+    diaglog.init(b.data_dir)
+    st, _, out = call(srv, "GET", "/api/state", headers={"X-HH-Token": TOKEN})
+    assert st == 200 and "stages" in json.loads(out)
+    st, _, out = call(srv, "POST", "/api/client-log", {"event": "ui_booted", "detail": "cards_rendered"}, headers={"X-HH-Token": TOKEN})
+    assert st == 200 and json.loads(out)["ok"] is True
+    log = (b.data_dir / "logs" / "app.log").read_text(encoding="utf-8")
+    assert "client_ui_booted" in log and "cards_rendered" in log
 
 
 def test_full_flow_over_http_and_policy_errors_are_400(server):

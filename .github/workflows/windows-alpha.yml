@@ -27,6 +27,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r app/requirements-dev.txt jsonschema
 
+      - name: Check frontend JavaScript syntax
+        run: |
+          node --check app/ui/app.js
+          node --check app/ui/boot.js
+
       - name: Run tests
         working-directory: app
         run: python -m pytest -q
@@ -45,6 +50,15 @@ jobs:
           if (Test-Path .\selftest.log) { Get-Content .\selftest.log -Raw }
           if ($null -eq $p.ExitCode) { throw "selftest produced no exit code" }
           if ($p.ExitCode -ne 0) { throw "selftest failed with exit code $($p.ExitCode)" }
+          $dll = Get-ChildItem -Path .\dist\HomeCastle -Recurse -Filter "WebView2Loader.dll" | Select-Object -First 1
+          if (-not $dll) { throw "WebView2Loader.dll was not bundled" }
+          $core = Get-ChildItem -Path .\dist\HomeCastle -Recurse -Filter "Microsoft.Web.WebView2.Core.dll" | Select-Object -First 1
+          if (-not $core) { throw "Microsoft.Web.WebView2.Core.dll was not bundled" }
+          $edge = Get-ChildItem -Path .\dist\HomeCastle -Recurse -Filter "*edgechromium*" | Select-Object -First 1
+          if (-not $edge) { Write-Host "edgechromium module name not found as a file; selftest already imported webview" }
+          $log = Join-Path $env:LOCALAPPDATA "HomeCastle\logs\app.log"
+          if (-not (Test-Path $log)) { throw "selftest did not create $log" }
+          Get-Content $log -Tail 20
 
       - name: Zip the app
         working-directory: packaging

@@ -11,7 +11,12 @@ RUN_ID = re.compile(r"^\d{8}-\d{6}$")
 def _read(p: Path):
     try:
         return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        try:
+            import diaglog
+            diaglog.log("WARN", "corrupt_json_recovered", path=str(p), error=str(e)[:200])
+        except Exception:
+            pass
         return None
 
 

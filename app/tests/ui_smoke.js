@@ -26,11 +26,12 @@ async function load(mod) {
   const ids = {}, root = new N("html"), S = baseState(); mod(S);
   const sb = { console, URLSearchParams, Node: N, location: { hash: "#t=abc", pathname: "/" }, history: { replaceState() {} }, setInterval: () => 0, setTimeout: () => 0, Date, JSON, Object, Array, Math, Promise, Set, Map, String, Number, parseInt, Error,
     navigator: { clipboard: { writeText: async (t) => { sb.__copied = t; } } },
-    document: { getElementById: (i) => ids[i] || (ids[i] = new N("div")), createElement: (t) => new N(t), createTextNode: (t) => { const n = new N("#text"); n.text = String(t); return n; }, querySelectorAll: () => [], documentElement: root, body: new N("body") } };
+    document: { getElementById: (i) => ids[i] || (ids[i] = new N("div")), createElement: (t) => new N(t), createTextNode: (t) => { const n = new N("#text"); n.text = String(t); return n; }, querySelector: () => null, querySelectorAll: () => [], documentElement: root, body: new N("body"), readyState: "complete", addEventListener() {} } };
+  sb.window = sb; sb.HH_TOKEN = "abc"; sb.hhClientLog = () => {}; sb.hhShowBootError = () => {};
   sb.calls = []; sb.S = S;
   sb.fetch = async (p, o) => {
     sb.calls.push([p, o && o.body]);
-    const j = p === "/api/state" ? sb.S : p === "/api/selfcheck" ? { overall: "warn", summary: "Works, with a few things you may want to fix.", rows: [{ id: "npcap", level: "warn", label: "Driver", plain: "fewer devices", next_step: "Install Npcap", link: null }] }
+    const j = p === "/api/state" ? sb.S : p === "/api/client-log" ? { ok: true } : p === "/api/selfcheck" ? { overall: "warn", summary: "Works, with a few things you may want to fix.", log_path: "C:\\\\logs\\\\app.log", rows: [{ id: "npcap", level: "warn", label: "Driver", plain: "fewer devices", next_step: "Install Npcap", link: null }] }
       : p === "/api/explain" ? { text: "Simple words.", source: "built-in" } : p === "/api/audit" ? { entries: [{ when: "Dec 12", kind: "you", text: "You confirmed your home network." }] } : {};
     return { ok: true, json: async () => j, statusText: "" };
   };
