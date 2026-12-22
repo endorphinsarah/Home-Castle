@@ -1,4 +1,4 @@
-// Home Hardening UI. All dynamic text goes through textContent (no HTML-injection APIs are used), so device names or model text cannot inject markup.
+// Home Castle UI. All dynamic text goes through textContent (no HTML-injection APIs are used), so device names or model text cannot inject markup.
 "use strict";
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
 history.replaceState(null, "", location.pathname);   // drop the token from the visible URL
@@ -70,9 +70,25 @@ function renderHeader() {
   const st = $("stages"); st.replaceChildren();
   state.stages.forEach((g, i) => {
     if (i) st.append(el("span", { class: "arrow" }, "\u2192"));
+    const word = g.status === "done" ? "done" : g.status === "current" ? "now" : "locked";
     st.append(el("span", { class: "stage " + g.status, title: g.hint, "aria-label": "Stage " + g.n + " " + g.label + ", " + g.status },
-      (g.status === "done" ? "\u2713 " : g.status === "locked" ? "\ud83d\udd12 " : "") + g.n + " " + g.label));
+      g.n + " " + g.label + " (" + word + ")"));
   });
+  const steps = state.steps || [];
+  const doneN = state.stages.filter((g) => g.status === "done").length;
+  const line = $("progressline");
+  if (line) {
+    const bits = [doneN + " of " + state.stages.length + " stages done"];
+    steps.forEach((step) => bits.push(step.label + " (" + (step.status === "done" ? "done" : step.status === "current" ? "now" : "waiting") + ")"));
+    line.textContent = bits.join("  ·  ");
+  }
+  const stageBar = $("stagebar"), fill = $("stagebarfill");
+  if (stageBar && fill && state.stages.length) {
+    const pct = Math.round(100 * doneN / state.stages.length);
+    fill.style.width = pct + "%";
+    stageBar.setAttribute("aria-valuenow", String(pct));
+    stageBar.setAttribute("aria-label", doneN + " of " + state.stages.length + " stages done");
+  }
 }
 
 // ---------- chat + chips ----------
@@ -94,7 +110,7 @@ function renderChat() {
   const grew = h.length !== lastHistoryLen;
   lastHistoryLen = h.length; lastChipKey = key;
   const chat = $("chat"); chat.replaceChildren();
-  if (!h.length) addMsg("assistant", "Hi. I can help you take stock of the devices on your home network, in plain words. Nothing happens until you approve it. Confirm your network on the right, then pick a suggestion below or say \"start\".");
+  if (!h.length) addMsg("assistant", "Hi, I'm Home Castle. I can help you take stock of the devices on your home network, in plain words. Nothing happens until you approve it. Confirm your network on the right, then press Next step or say \"start\".");
   h.forEach((m) => addMsg(m.role, m.content));
   localNotes.slice(-6).forEach((n) => addMsg("note", n, true));
   if (chips && chips.length) {
@@ -142,7 +158,8 @@ function renderApprovals() {
       ap.append(el("div", { class: "mut" }, "The exact command that will run:"), el("pre", null, p.command));
       const tb = [];
       if (p.cidr) tb.push(el("div", null, "Subnet: " + p.cidr + "   Targets: " + p.target_count + (p.targets_preview.length ? " (" + p.targets_preview.slice(0, 6).join(", ") + (p.target_count > 6 ? ", ..." : "") + ")" : "")));
-      tb.push(el("div", { class: "mut" }, "Kind: " + p.kind + ". Mode: " + (p.mode === "raw" ? "Npcap (raw packets)" : "unprivileged connect-based") + ". Suggested by: " + p.origin + ". Expires in " + p.expires_in_s + "s."));
+      const modeLabel = p.mode === "raw" ? "Npcap (raw packets)" : p.mode === "arp" ? "address cache only (no packets sent)" : "unprivileged connect-based";
+      tb.push(el("div", { class: "mut" }, "Kind: " + p.kind + ". Mode: " + modeLabel + ". Suggested by: " + p.origin + ". Expires in " + p.expires_in_s + "s."));
       ap.append(tech("approvals", ...tb));
       let chk = null;
       if (p.elevation_available) { chk = el("input", { type: "checkbox", id: "elev" }); ap.append(el("label", { class: "mut" }, chk, " Run as administrator (Windows will ask). Try without first.")); }
@@ -357,7 +374,7 @@ function applySettings() {
 }
 
 function render() {
-  applySettings(); renderHeader(); renderChat(); renderFirstRun(); renderApprovals(); renderJob(); renderError(); renderNetwork(); renderModelCard();
+  applySettings(); renderHeader(); renderChat(); renderFirstRun(); renderSetup(); renderApprovals(); renderJob(); renderError(); renderNetwork(); renderModelCard();
   renderSpotlight(); renderFindings(); renderChanges(); renderResults();
   if (overlay === "settings") renderOverlay();
 }
@@ -378,6 +395,27 @@ async function loadPlan() {
   try { plan = await api("/api/setup/plan", {}); } catch (e) { plan = { error: e.message }; }
   planBusy = false; modelKey = ""; renderModelCard();
 }
+function renderSetup() {
+  const card = $("setupwarn");
+  if (!card) return;
+  const rows = (state.setup || []).filter((x) => !x.ok);
+  setCard("setupwarn", [rows.map((x) => x.id + x.detail).join("|")], (c) => {
+    if (!rows.length) { c.className = "card hidden"; return; }
+    c.className = "card errorcard";
+    c.append(el("h2", null, "Before you start"));
+    rows.forEach((x) => {
+      c.append(el("div", { class: x.id === "npcap" ? "warn" : "bad" }, x.label));
+      c.append(el("div", null, x.detail));
+      if (x.link) c.append(el("div", null, el("a", { href: x.link, target: "_blank", rel: "noopener noreferrer" }, "Official page")));
+    });
+  });
+}
+function practiceButton() {
+  return el("button", { class: "secondary", onclick: () => act(async () => {
+    await api("/api/model/practice", {});
+    addMsg("note", "Practice mode is on. Nothing is downloaded. Confirm your network, press Next step, then Approve.");
+  }) }, "Practice offline (no download)");
+}
 function renderModelCard() {
   const s = state; if (!s) return;
   const st = s.llm.state, needs = st === "needs_setup" || st === "model_missing";
@@ -386,7 +424,14 @@ function renderModelCard() {
   const key = st + "|" + (plan ? "p" : "n") + "|" + (needs ? s.pending.length : 0);
   if (key === modelKey) return;
   modelKey = key; card.replaceChildren(el("h2", null, "Model setup"));
-  if (!needs) { card.append(el("div", { class: st === "ready" ? "ok" : "mut" }, "Local model: " + st + " - " + s.llm.message)); return; }
+  if (!needs) {
+    const practice = (s.llm.message || "").indexOf("practice mode") >= 0;
+    card.append(el("div", { class: st === "ready" ? "ok" : "mut" }, "Local model: " + st + " - " + s.llm.message));
+    if (practice) card.append(el("div", { class: "mut" }, "Replies are built in. Scans still wait for Approve. Restart the app to use a real model."));
+    else card.append(el("div", { class: "row" }, practiceButton()));
+    if (st === "error") card.append(el("div", { class: "mut" }, "If llama-server or the model file is missing, practice mode lets you try the rest of the app."));
+    return;
+  }
   if (!plan) { card.append(el("div", { class: "mut" }, "Checking your hardware...")); return; }
   if (plan.error) { card.append(el("div", { class: "bad" }, plan.error)); return; }
   const hw = plan.hardware, g = hw.best_gpu, sel = plan.selection;
@@ -412,6 +457,8 @@ function renderModelCard() {
     modelKey = ""; refresh();
   } }, queued ? "Download card is waiting above" : "Accept and continue")));
   card.append(el("div", { class: "mut" }, "Nothing is downloaded until you click Approve on the download card."));
+  card.append(el("div", { class: "row" }, practiceButton()));
+  card.append(el("div", { class: "mut" }, "Practice offline uses a built-in stand-in, so you can try the chat and Stage 1 with no model download."));
 }
 
 // ---------- Free up GPU card (optional). Close = ask politely; Force only after 10 s plus a separate, explicit click. ----------

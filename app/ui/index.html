@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Home Hardening</title>
+<title>Home Castle</title>
 <style>
   :root { --bg:#12151a; --panel:#1b2028; --line:#2c3440; --txt:#e6e9ee; --mut:#9aa5b4; --ok:#3fb27f; --warn:#e0a526; --bad:#e05252; --acc:#4c9aff; --btn:#06121f; --user:#27406b; --note:#3a2f12; --notetxt:#f3d98a; --pre:#0c0f13; }
   :root[data-theme="light"] { --bg:#f4f6f9; --panel:#ffffff; --line:#cfd6df; --txt:#18202a; --mut:#566273; --ok:#1f8a5b; --warn:#9a6a00; --bad:#c0392b; --acc:#1565c0; --btn:#ffffff; --user:#d9e8ff; --note:#fff4cf; --notetxt:#5c4500; --pre:#eef1f5; }
@@ -17,7 +17,9 @@
   .dot { width:10px; height:10px; border-radius:50%; display:inline-block; background:var(--mut); }
   .dot.green { background:var(--ok); } .dot.amber { background:var(--warn); } .dot.red { background:var(--bad); }
   nav { display:flex; gap:10px; font-size:.85rem; } nav a { color:var(--acc); cursor:pointer; text-decoration:underline; background:none; border:0; padding:0; font:inherit; }
-  #stages { display:flex; gap:6px; padding:8px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  #stages { display:flex; gap:6px; padding:8px 16px 4px; flex-wrap:wrap; }
+  #progressline { padding:0 16px 8px; font-size:.85rem; color:var(--mut); border-bottom:1px solid var(--line); }
+  #stagebar { margin:0 16px 8px; }
   .stage { padding:5px 10px; border-radius:6px; border:1px solid var(--line); background:var(--panel); font-size:.82rem; color:var(--mut); }
   .stage.done { color:var(--ok); border-color:var(--ok); }
   .stage.current { color:var(--txt); border-color:var(--acc); box-shadow:0 0 0 1px var(--acc); }
@@ -73,7 +75,7 @@
 </head>
 <body>
 <header>
-  <h1>Home Hardening</h1>
+  <h1>Home Castle</h1>
   <div id="statusbar" role="status" aria-live="polite"></div>
   <nav aria-label="More">
     <button class="linkbtn" id="lnkAbout" style="background:none;color:var(--acc);padding:0;text-decoration:underline">What this app does</button>
@@ -84,6 +86,8 @@
   </nav>
 </header>
 <div id="stages" aria-label="Hardening stages"></div>
+<div id="progressline" aria-live="polite"></div>
+<div id="stagebar" class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="stagebarfill"></div></div>
 <main>
   <section id="left">
     <div id="chat" aria-live="polite"></div>
@@ -96,6 +100,7 @@
   <aside id="right">
     <div class="card hidden" id="firstrun"></div>
     <div class="card hidden" id="errorcard"></div>
+    <div class="card hidden" id="setupwarn"></div>
     <div class="card" id="approvals"></div>
     <div class="card" id="job"></div>
     <div class="card" id="modelcard"></div>

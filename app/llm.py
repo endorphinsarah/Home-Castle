@@ -195,19 +195,42 @@ class StubClient(LLMClient):
         self.calls.append(messages)
         if self.replies:
             return self.replies.pop(0)
-        return json.dumps({"reply": "(stub model) I can propose the next step when you ask.", "action": None})
+        user = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "user"), "")
+        system = next((m.get("content") or "" for m in messages if m.get("role") == "system"), "")
+        allowed = []
+        m = re.search(r"Actions you may suggest right now:\s*(.+)", system)
+        if m:
+            allowed = [a.strip() for a in m.group(1).split(",") if a.strip() and a.strip() != "none right now"]
+        if allowed and re.search(r"\b(start|next|go ahead|find|scan|what now|what next)\b", user, re.I):
+            return json.dumps({"reply": "Practice mode: the next step is on an Approve card. Nothing runs until you click Approve.",
+                                "action": {"name": allowed[0], "args": {}}})
+        return json.dumps({"reply": "Practice mode is on, so this reply is built in and nothing was downloaded. Press Next step, then Approve. I cannot run anything myself.", "action": None})
 
 
 # ---------- llama-server process ----------
 
 class _WinJob:
-    """Windows job object: the OS kills llama-server if this app dies, even without a clean shutdown."""
+    """Windows job object: the OS kills the process tree if this app dies, and Cancel can end the whole tree.
+
+    Handles are pointer-sized. ctypes defaults to 32-bit ints, which truncates handles, so every call sets argtypes.
+    Return values are checked: a silent failure used to leave the kill-on-close backstop unset.
+    """
 
     def __init__(self):
         import ctypes
         from ctypes import wintypes
-        self.k = ctypes.windll.kernel32
+        self.k = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.k.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        self.k.CreateJobObjectW.restype = wintypes.HANDLE
+        self.k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        self.k.SetInformationJobObject.restype = wintypes.BOOL
+        self.k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        self.k.AssignProcessToJobObject.restype = wintypes.BOOL
+        self.k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        self.k.TerminateJobObject.restype = wintypes.BOOL
         self.h = self.k.CreateJobObjectW(None, None)
+        if not self.h:
+            raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
 
         class BASIC(ctypes.Structure):
             _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
@@ -216,17 +239,34 @@ class _WinJob:
                         ("SchedulingClass", wintypes.DWORD)]
 
         class IOC(ctypes.Structure):
-            _fields_ = [(n, ctypes.c_ulonglong) for n in ("a", "b", "c", "d", "e", "f")]
+            _fields_ = [(n, ctypes.c_ulonglong) for n in ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                                                          "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
 
         class EXT(ctypes.Structure):
             _fields_ = [("Basic", BASIC), ("Io", IOC), ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
                         ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
         info = EXT()
         info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        self.k.SetInformationJobObject(self.h, 9, ctypes.byref(info), ctypes.sizeof(info))
+        if not self.k.SetInformationJobObject(self.h, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
 
     def add(self, popen) -> None:
-        self.k.AssignProcessToJobObject(self.h, int(popen._handle))
+        if not self.k.AssignProcessToJobObject(self.h, int(popen._handle)):
+            import ctypes
+            raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
+
+    def terminate(self) -> None:
+        if self.h:
+            self.k.TerminateJobObject(self.h, 1)
+
+
+def attach_job(proc):
+    """Put a Windows process in a kill-on-close job. None if that is not possible (caller falls back to taskkill /T)."""
+    if sys.platform != "win32" or proc is None:
+        return None
+    job = _WinJob()
+    job.add(proc)
+    return job
 
 
 class LlamaServer:
@@ -255,14 +295,20 @@ class LlamaServer:
         assert "127.0.0.1" == args[args.index("--host") + 1], "llama-server must bind loopback"
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = log_dir / "llama-server.log"
-        logf = open(self.log_path, "ab")
+        # Unbuffered so the log is readable while the server is still starting (a block-buffered handle stays empty).
+        logf = open(self.log_path, "ab", buffering=0)
         flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
         env = dict(os.environ, DO_NOT_TRACK="1", HF_HUB_DISABLE_TELEMETRY="1")
-        self.proc = subprocess.Popen(args, stdout=logf, stderr=logf, creationflags=flags, shell=False, env=env)
+        try:
+            popen_kwargs = {"stdout": logf, "stderr": logf, "shell": False, "env": env}
+            if sys.platform == "win32":
+                popen_kwargs["creationflags"] = flags
+            self.proc = subprocess.Popen(args, **popen_kwargs)
+        finally:
+            logf.close()
         if sys.platform == "win32":
             try:
-                self._job = _WinJob()
-                self._job.add(self.proc)
+                self._job = attach_job(self.proc)
             except Exception:
                 self._job = None
         atexit.register(self.stop)
@@ -281,7 +327,16 @@ class LlamaServer:
     def stop(self) -> None:
         p = self.proc
         if p and p.poll() is None:
-            p.terminate()
+            job = self._job
+            if job is not None:
+                try:
+                    job.terminate()
+                except Exception:
+                    job = None
+            if job is None and sys.platform == "win32":
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=20, shell=False)
+            elif job is None:
+                p.terminate()
             try:
                 p.wait(timeout=10)
             except subprocess.TimeoutExpired:
@@ -564,6 +619,22 @@ class LLMManager:
             self.state, self.message = "starting", "waking the model"
             self.touch()
             threading.Thread(target=self.init, daemon=True).start()
+
+    def use_practice(self) -> dict:
+        """Switch to the built-in stub. No download, no GPU. Used so the whole flow can be tried with no model file."""
+        with self._lock:
+            old, self.client = self.client, None
+            self.cfg["backend"] = "stub"
+            self.client = StubClient()
+            self.state = "ready"
+            self.message = "practice mode (no real model, nothing downloaded)"
+            self._last_used = self._clock()
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:
+                pass
+        return {"state": self.state, "message": self.message}
 
     def restart(self) -> None:
         """Stop the model server (if we own one) and load it again."""

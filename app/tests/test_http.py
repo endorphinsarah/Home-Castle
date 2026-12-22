@@ -69,10 +69,19 @@ def test_post_must_be_json_and_small(server):
     assert st == 413
 
 
+def test_negative_content_length_is_refused(server):
+    _, srv = server
+    port = srv.server_address[1]
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", "/api/next", body=b"{}", headers={"Host": f"127.0.0.1:{port}", "X-HH-Token": TOKEN,
+                                                        "Content-Type": "application/json", "Content-Length": "-1"})
+    assert c.getresponse().status == 400
+
+
 def test_static_page_has_csp_and_no_external_resources(server):
     _, srv = server
     st, h, body = call(srv, "GET", "/")
-    assert st == 200 and b"Home Hardening" in body
+    assert st == 200 and b"Home Castle" in body and b"progressline" in body
     csp = {k.lower(): v for k, v in h.items()}["content-security-policy"]
     assert "default-src 'none'" in csp and "script-src 'self'" in csp
     assert b"http://" not in body and b"https://" not in body.replace(b"developer.microsoft.com", b"")

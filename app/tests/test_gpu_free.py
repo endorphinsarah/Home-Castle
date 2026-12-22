@@ -31,7 +31,7 @@ def test_driver_and_gpu_services_denied(name):
     assert denied(name)
 
 
-@pytest.mark.parametrize("name", ["HomeHardening.exe", "llama-server.exe", "llama-server", "ollama.exe", "ollama app.exe", "msedgewebview2.exe"])
+@pytest.mark.parametrize("name", ["HomeCastle.exe", "homehardening.exe", "llama-server.exe", "llama-server", "ollama.exe", "ollama app.exe", "msedgewebview2.exe"])
 def test_app_and_its_model_server_denied_by_name(name):
     assert denied(name)
 

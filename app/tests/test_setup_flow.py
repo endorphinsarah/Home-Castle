@@ -180,6 +180,16 @@ def test_accept_creates_pending_download_card_and_downloads_nothing_until_approv
     assert downloads == [1]
 
 
+def test_practice_mode_is_a_stub_and_downloads_nothing(srv):
+    b, s, downloads = srv
+    st, _, out = call(s, "POST", "/api/model/practice", {}, H)
+    j = json.loads(out)
+    assert st == 200 and j["state"] == "ready" and "practice mode" in j["message"]
+    assert b.llm_mgr.client.name == "stub" and downloads == []
+    r = b.llm_mgr.client.chat([{"role": "user", "content": "hello"}])
+    assert "Practice mode" in r and '"action": null' in r
+
+
 def test_accept_unknown_model_is_400_and_download_not_model_proposable(srv):
     b, s, _ = srv
     assert call(s, "POST", "/api/setup/accept", {"model_id": "evil"}, H)[0] == 400

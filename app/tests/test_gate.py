@@ -219,11 +219,27 @@ def test_elevation_only_offered_for_discovery_with_npcap_on_windows(make, monkey
         b.approve(p2["id"], elevated=True)
 
 
-def test_nmap_missing_blocks_proposals(make):
+def test_nmap_missing_uses_gated_arp_fallback_and_blocks_port_scan(make):
     b = confirmed(make, nmap=None)
     b.nmap = None
+    p = b._make_proposal("inventory_discovery", {}, "rules")
+    assert p.argv == ["arp", "-a"] and p.display == "arp -a" and p.mode == "arp"
+    assert "no packets" in p.plain and "nmap is not installed" in p.plain
+    assert b.ex.calls == []
+    b.approve(p.id)
+    job = wait_job(b)
+    assert job["status"] == "done", job
+    assert b.ex.calls == []
+    assert (b.run_dir / "arp.txt").is_file() and (b.run_dir / "inventory.json").is_file() and (b.run_dir / "summary.md").is_file()
+    inv = json.loads((b.run_dir / "inventory.json").read_text())
+    ips = {d["ip"] for d in inv["devices"]}
+    assert "192.168.1.1" in ips and "192.168.1.77" in ips and "192.168.1.255" not in ips
+    assert "address cache" in (b.run_dir / "summary.md").read_text()
+    assert b.summary and "Nothing on your router" in b.summary
+    assert any(m["role"] == "assistant" and "Nothing on your router" in m["content"] for m in b.history)
+    assert b.propose_next() is None
     with pytest.raises(be.PolicyError, match="nmap is not installed"):
-        b._make_proposal("inventory_discovery", {}, "rules")
+        b._make_proposal("inventory_ports", {}, "rules")
 
 
 def test_results_zip_masks_macs(make):
@@ -234,6 +250,49 @@ def test_results_zip_masks_macs(make):
     txt = zipfile.ZipFile(z).read("inventory.json").decode()
     assert "aa:bb:cc:00:00:01" not in txt and "aa:bb:cc:xx:xx:xx" in txt
     assert "MANIFEST.sha256" in zipfile.ZipFile(z).namelist()
+
+
+def test_windows_cancel_ends_the_process_tree(monkeypatch):
+    import subprocess
+    calls = []
+    monkeypatch.setattr(be.sys, "platform", "win32")
+
+    def fake_run(argv, **k):
+        calls.append(list(argv))
+
+        class CP:
+            returncode = 0
+        return CP()
+
+    monkeypatch.setattr(be.subprocess, "run", fake_run)
+
+    class P:
+        pid = 4242
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired(cmd="nmap", timeout=timeout or 0)
+
+        def kill(self):
+            calls.append(["kill"])
+
+        def terminate(self):
+            calls.append(["terminate"])
+
+    be.stop_process(P(), grace_s=0.01)
+    assert ["taskkill", "/PID", "4242", "/T"] in calls
+    assert ["taskkill", "/PID", "4242", "/T", "/F"] in calls
+
+
+def test_selftest_loads_config_and_manifest(monkeypatch, tmp_path):
+    import main
+    monkeypatch.chdir(tmp_path)
+    assert main.main(["--version"]) == 0
+    assert main.main(["--selftest"]) == 0
+    log = (tmp_path / "selftest.log").read_text(encoding="utf-8")
+    assert "selftest ok" in log
 
 
 def test_previous_run_used_for_diff(make, tmp_path, cfg):
