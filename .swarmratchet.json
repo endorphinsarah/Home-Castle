@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "include": ["**/*"],
+  "exclude": [".git", ".git/**", ".swarmratchet/**", ".swarmratchet.json", "__pycache__/**", ".pytest_cache/**", ".venv/**", "venv/**", "dist/**", "build/**", "assets/**", "*.pyc", "*.egg-info/**", "*.png", "*.jpg", "*.ico", "*.exe", "*.zip"],
+  "gates": [
+    {"id": "scope", "type": "builtin", "mode": "block"},
+    {"id": "hunks", "type": "builtin", "mode": "block"},
+    {"id": "py-syntax", "type": "command", "command": ["python3", "-m", "compileall", "-q", "."], "mode": "block", "timeout_sec": 30},
+    {"id": "pytest", "type": "command", "command": ["python3", "-m", "pytest", "-q"], "mode": "block", "timeout_sec": 300}
+  ],
+  "local_xc": {
+    "rubric": "Review Home Castle against these five priority lenses. (1) RFC1918/VPN/pinned-network safety lock and allowlist/approval gate integrity: scans and device actions must stay on the user's own private home network, VPN and public networks must stay blocked, the pinned home network must not silently change, and every scan or change must stay behind the human Approve/Decline gate. Defensive scope only; never bypass, auto-approve, or weaken those gates. (2) Windows headless subprocess safety: every helper process must go through winproc.hidden_subprocess_kwargs(), with no shell injection, no shell=True, and no visible PowerShell or console windows. (3) pywebview JS/Python bridge race conditions, double-click/idempotency bugs, and error handling: Approve/Decline and other UI actions must not double-fire, overlapping bridge calls must not corrupt job or gate state, and failures must surface clearly instead of hanging or leaving the UI stuck. (4) Multi-process GPU-freeing close denylist safety: never close, kill, or otherwise touch system, security, or driver processes, including Windows core services, antivirus/security tools, GPU/display drivers, Home Castle itself, and local helper servers. (5) Installer/uninstaller reliability and grandma-test plain-English UI copy: install and uninstall must complete quietly and reliably, including uninstall while the app is running, and all user-facing text must be everyday language a non-technical home user can follow, with no CS or networking jargon."
+  }
+}
