@@ -9,4 +9,4 @@ Untested on Windows from this box (no Windows here): the spec and .iss were only
 4. Smoke test without a window: packaging\dist\HomeCastle\HomeCastle.exe --selftest  (exit code 0). Then double-click it. Compile the installer with ISCC.exe installer.iss (Inno Setup 6: https://jrsoftware.org/isinfo.php). The installer is per-user under %LOCALAPPDATA%\Programs\HomeCastle.
 5. Code signing is not set up. Unsigned exes trigger SmartScreen; fine for your own PC, a real problem for sharing.
 
-Things the installer deliberately does NOT do: install nmap or Npcap, install a model, open firewall ports, run anything as administrator, or touch network settings.
+Things the installer deliberately does NOT do: install a model, open firewall ports, run anything as administrator, or touch network settings. If Home Castle is open, Setup and Uninstall close it first.

@@ -84,7 +84,6 @@ function renderHeader() {
   if (m.can_restart && (m.state === "error" || m.state === "unloaded" || (m.state === "ready" && m.dot === "amber")))
     model.append(" ", el("button", { class: "tiny secondary", onclick: () => act(() => api("/api/model/restart", {})) }, "Restart"));
   bar.append(model);
-  bar.append(el("span", { class: "pill" }, "nmap " + (s.tools.nmap ? "\u2713" : "\u2717") + " \u00b7 " + (s.tools.npcap ? "Npcap \u2713" : "basic mode")));
   const n = s.network, hs = n.home.status;
   const nettxt = (n.ssid ? "Wi-Fi: " + n.ssid : (n.adapter || "no network")) + (n.cidr ? " \u00b7 " + n.cidr : "");
   bar.append(el("span", { class: "pill " + (hs === "mismatch" ? "bad" : ""), title: n.home.plain || "" }, nettxt + (hs === "match" ? " \u00b7 home \u2713" : hs === "mismatch" ? " \u00b7 \u26a0 not your saved home" : "")));
@@ -166,28 +165,26 @@ function renderFirstRun() {
 function aboutBody() {
   const ul = (items) => el("ul", { class: "list" }, ...items.map((t) => el("li", null, t)));
   return el("div", null,
-    el("div", { class: "ok" }, "It DOES"), ul(["Looks at the devices on your own home network and shows them in plain words.", "Points out simple things worth fixing, and explains what they mean at home.", "Remembers names you give your devices, and shows what changed since last time.", "Runs a small AI on this PC. Nothing leaves your computer.", "Shows the exact command and waits for your Approve click before every scan."]),
+    el("div", { class: "ok" }, "It DOES"), ul(["Looks at the devices on your own home network and shows them in plain words.", "Points out simple things worth fixing, and explains what they mean at home.", "Remembers names you give your devices, and shows what changed since last time.", "Runs a small AI on this PC. Nothing leaves your computer.", "Shows what it will do and waits for your Approve click before every look around."]),
     el("div", { class: "bad" }, "It NEVER"), ul(["Scans the internet, or any network that is not your saved home network.", "Changes your router or any device. It only looks.", "Tries passwords or breaks into anything.", "Sends your data anywhere. No tracking. The only internet use is downloading the AI model once, after you approve.", "Lets the AI run anything. The AI can only suggest; you click Approve."]));
 }
 function renderApprovals() {
   const pend = state.pending;
   setCard("approvals", [pend, techKey("approvals"), state.job.status], (ap) => {
     ap.className = "card" + (pend.length ? " approval" : "");
-    if (!pend.length) { ap.append(el("h2", null, "Approvals"), el("div", { class: "mut" }, "Nothing waiting. Every step shows up here first, with the exact command.")); return; }
+    if (!pend.length) { ap.append(el("h2", null, "Approvals"), el("div", { class: "mut" }, "Nothing waiting. Every step shows up here first, so you can Approve or Decline.")); return; }
     ap.append(el("h2", null, "Your approval is needed"));
     pend.forEach((p) => {
       ap.append(el("div", { class: "big" }, p.title), el("div", null, p.plain || ""));
       if (p.meta && p.meta.vpn) ap.append(el("div", { class: "warn" }, "A VPN looks active (" + p.meta.vpn.join(", ") + "). Results may be incomplete; turning it off first is better."));
-      ap.append(el("div", { class: "mut" }, "The exact command that will run:"), el("pre", null, p.command));
+      ap.append(el("div", { class: "mut" }, "What will happen:"), el("div", null, p.command));
       const tb = [];
-      if (p.cidr) tb.push(el("div", null, "Subnet: " + p.cidr + "   Targets: " + p.target_count + (p.targets_preview.length ? " (" + p.targets_preview.slice(0, 6).join(", ") + (p.target_count > 6 ? ", ..." : "") + ")" : "")));
-      const modeLabel = p.mode === "raw" ? "Npcap (raw packets)" : p.mode === "arp" ? "address cache only (no packets sent)" : "unprivileged connect-based";
-      tb.push(el("div", { class: "mut" }, "Kind: " + p.kind + ". Mode: " + modeLabel + ". Suggested by: " + p.origin + ". Expires in " + p.expires_in_s + "s."));
+      if (p.cidr) tb.push(el("div", null, "Home network: " + p.cidr + "   Devices: " + p.target_count + (p.targets_preview.length ? " (" + p.targets_preview.slice(0, 6).join(", ") + (p.target_count > 6 ? ", ..." : "") + ")" : "")));
+      const who = p.origin === "model" ? "the helper" : p.origin === "rules" ? "Home Castle" : "you";
+      tb.push(el("div", { class: "mut" }, "Suggested by " + who + ". This card expires in " + p.expires_in_s + " seconds."));
       ap.append(tech("approvals", ...tb));
-      let chk = null;
-      if (p.elevation_available) { chk = el("input", { type: "checkbox", id: "elev" }); ap.append(el("label", { class: "mut" }, chk, " Run as administrator (Windows will ask). Try without first.")); }
       ap.append(el("div", { class: "row" },
-        el("button", { onclick: () => act(() => api("/api/approve", { id: p.id, elevated: !!(chk && chk.checked) })) }, "Approve and run"),
+        el("button", { onclick: () => act(() => api("/api/approve", { id: p.id, elevated: false })) }, "Approve and run"),
         el("button", { class: "secondary", onclick: () => act(() => api("/api/decline", { id: p.id })) }, "Decline")));
     });
   });
@@ -223,7 +220,7 @@ function renderError() {
     if (!lastError) { c.className = "card hidden"; return; }
     const f = lastError; c.className = "card errorcard";
     c.append(el("h2", null, "Something needs attention"), el("div", { class: "big" }, f.title), el("div", null, f.message), el("div", null, el("b", null, "Next step: "), f.next_step));
-    if (f.link) c.append(el("div", null, el("a", { href: f.link, target: "_blank", rel: "noopener noreferrer" }, "Official page")));
+    if (f.link) c.append(el("div", null, el("a", { href: f.link, target: "_blank", rel: "noopener noreferrer" }, "Microsoft download page")));
     c.append(el("div", { class: "row" },
       el("button", { class: "secondary", onclick: (ev) => { copyText(f.details).then(() => { ev.target.textContent = "Copied"; }); } }, "Copy details"),
       el("button", { class: "secondary", onclick: () => { lastError = null; renderError(); } }, "Dismiss"),
@@ -347,7 +344,7 @@ function renderOverlay() {
   else if (overlay === "selfcheck") {
     p.append(el("div", { class: d.overall === "ok" ? "ok big" : d.overall === "warn" ? "warn big" : "bad big" }, d.summary));
     d.rows.forEach((r) => p.append(el("div", { class: "chk" }, el("span", { class: r.level === "ok" ? "ok" : r.level === "warn" ? "warn" : "bad" }, r.level === "ok" ? "\u2713 " : r.level === "warn" ? "! " : "\u2717 "), el("b", null, r.label + ": "), r.plain,
-      r.next_step ? el("div", { class: "mut" }, "Next: " + r.next_step + " ") : null, r.link ? el("a", { href: r.link, target: "_blank", rel: "noopener noreferrer" }, "official page") : null)));
+      r.next_step ? el("div", { class: "mut" }, "Next: " + r.next_step + " ") : null, r.link ? el("a", { href: r.link, target: "_blank", rel: "noopener noreferrer" }, "Microsoft download page") : null)));
     if (d.log_path) p.append(el("div", { class: "mut" }, "Diagnostic log: " + d.log_path));
     p.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => openOverlay("selfcheck") }, "Check again")));
   } else if (overlay === "audit") {
@@ -436,9 +433,9 @@ function renderSetup() {
     c.className = "card errorcard";
     c.append(el("h2", null, "Before you start"));
     rows.forEach((x) => {
-      c.append(el("div", { class: x.id === "npcap" ? "warn" : "bad" }, x.label));
+      c.append(el("div", { class: "bad" }, x.label));
       c.append(el("div", null, x.detail));
-      if (x.link) c.append(el("div", null, el("a", { href: x.link, target: "_blank", rel: "noopener noreferrer" }, "Official page")));
+      if (x.link) c.append(el("div", null, el("a", { href: x.link, target: "_blank", rel: "noopener noreferrer" }, "Microsoft download page")));
     });
   });
 }
@@ -450,18 +447,18 @@ function practiceButton() {
 }
 function renderModelCard() {
   const s = state; if (!s) return;
-  const st = s.llm.state, needs = st === "needs_setup" || st === "model_missing";
+  const needs = !!s.llm.needs_choice;
   const card = $("modelcard");
-  if (needs && planFor !== st) { planFor = st; loadPlan(); }
-  const key = st + "|" + (plan ? "p" : "n") + "|" + (needs ? s.pending.length : 0);
+  if (needs && planFor !== (s.llm.label || "choice")) { planFor = s.llm.label || "choice"; loadPlan(); }
+  const key = (s.llm.label || "") + "|" + (plan ? "p" : "n") + "|" + (needs ? s.pending.length : 0);
   if (key === modelKey) return;
-  modelKey = key; card.replaceChildren(el("h2", null, "Model setup"));
+  modelKey = key; card.replaceChildren(el("h2", null, "Helper setup"));
   if (!needs) {
-    const practice = (s.llm.message || "").indexOf("practice mode") >= 0;
-    card.append(el("div", { class: st === "ready" ? "ok" : "mut" }, "Local model: " + st + " - " + s.llm.message));
-    if (practice) card.append(el("div", { class: "mut" }, "Replies are built in. Scans still wait for Approve. Restart the app to use a real model."));
+    const practice = (s.llm.message || "").toLowerCase().indexOf("practice") >= 0;
+    card.append(el("div", { class: s.llm.state === "ready" ? "ok" : "mut" }, "Local helper: " + (s.llm.label || "Ready") + ". " + (s.llm.message || "")));
+    if (practice) card.append(el("div", { class: "mut" }, "Replies are built in. Looks around still wait for Approve. Restart the app to use a real helper."));
     else card.append(el("div", { class: "row" }, practiceButton()));
-    if (st === "error") card.append(el("div", { class: "mut" }, "If llama-server or the model file is missing, practice mode lets you try the rest of the app."));
+    if (s.llm.state === "error") card.append(el("div", { class: "mut" }, "If the helper program or its file is missing, practice mode lets you try the rest of the app."));
     return;
   }
   if (!plan) { card.append(el("div", { class: "mut" }, "Checking your hardware...")); return; }

@@ -1,4 +1,4 @@
-"""Parse nmap XML / ARP output into a normalized, sanitized inventory, and diff two inventories."""
+"""Parse built-in scan results / ARP output into a normalized, sanitized inventory, and diff two inventories."""
 from __future__ import annotations
 
 import datetime as dt
@@ -88,8 +88,9 @@ def build_inventory(run_id, cidr, discovery, ports, arp, local_ips, known, previ
     for h in discovery:
         if h["state"] != "up":
             continue
-        devs[_key(h)] = {"ip": h["ip"], "mac": h["mac"], "vendor": h["vendor"], "hostname": h["hostname"],
-                         "sources": ["nmap-sn"], "status": "up", "open_ports": []}
+        src = list(h.get("sources") or ["builtin-discovery"])
+        devs[_key(h)] = {"ip": h["ip"], "mac": h.get("mac"), "vendor": clean(h.get("vendor")), "hostname": clean(h.get("hostname")),
+                         "sources": src, "status": "up", "open_ports": []}
     for a in arp:
         hit = [d for d in devs.values() if d["ip"] == a["ip"]]
         if hit:
@@ -103,8 +104,8 @@ def build_inventory(run_id, cidr, discovery, ports, arp, local_ips, known, previ
         for d in devs.values():
             if d["ip"] == ph["ip"]:
                 d["open_ports"] = ph["ports"]
-                d["sources"].append("nmap-ports")
-                d["hostname"] = d["hostname"] or ph["hostname"]
+                d["sources"].append("builtin-ports")
+                d["hostname"] = d["hostname"] or clean(ph.get("hostname"))
     prev = {}
     if previous:
         for pd in previous.get("devices", []):
@@ -128,9 +129,9 @@ def plain_summary(inv: dict, diff: dict | None, limited: bool = False) -> str:
     subnet = inv.get("subnet") or "your network"
     lines = [f"I found {n} device{'s' if n != 1 else ''} on {subnet}."]
     if limited:
-        lines.append("nmap is not installed, so this is only the address cache on this PC: devices this PC has talked to recently. No packets were sent. Install nmap from the official site for a full look.")
+        lines.append("This look used the built-in home-network finder. It only looks, and it changes nothing.")
     if n == 0:
-        lines.append("Nothing showed up. Install nmap and run the sweep, or use a device so this PC contacts it, then try again.")
+        lines.append("Nothing showed up. Wake a phone or TV, then try looking around again.")
     else:
         lines.append("Devices:")
         for d in devices[:40]:

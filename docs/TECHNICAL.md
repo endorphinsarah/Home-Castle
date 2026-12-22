@@ -32,13 +32,13 @@ flowchart TD
   L2["Start llama-server on 127.0.0.1<br/>random port + API key<br/>(or use Ollama)"]:::model
   M{{"Chosen model file present<br/>and SHA-256 OK?"}}
   D0{{"GATE: approve model download<br/>shows host, size, pinned SHA-256"}}:::gate
-  S1["Setup checks<br/>nmap, Npcap, WebView2, model"]:::step
+  S1["Setup checks<br/>WebView2, helper"]:::step
   N1["Detect adapter subnet"]:::step
   N2{{"GATE: type the subnet back<br/>must be private RFC1918"}}:::gate
   CH["Chat window<br/>model replies with text plus an action NAME only"]:::model
   V["Code validates the action<br/>allowlist, stage order, subnet lock,<br/>builds the command itself"]:::step
   REF["Refused: note shown, nothing runs"]:::stop
-  A1{{"GATE 1: approval card<br/>exact nmap -sn command, Approve or Decline"}}:::gate
+  A1{{"GATE 1: approval card<br/>Look around my home network, Approve or Decline"}}:::gate
   R1["Run discovery<br/>optional UAC only if you tick the box"]:::step
   A2{{"GATE 2 (optional): approval card<br/>top-100 TCP connect scan, targets listed"}}:::gate
   R2["Run port scan"]:::step
@@ -113,7 +113,7 @@ python main.py --backend stub    # UI test with a fake model, no download
 python main.py                   # real local model via llama-server
 ```
 
-Before a real run you need [Nmap](https://nmap.org/download.html) and, for the local model, llama.cpp's `llama-server` (or Ollama with `--backend ollama`). See [POC_README.md](POC_README.md) for the full setup, safety rules and known limits.
+Device discovery and common-door checks are built into Home Castle (`SendARP` on Windows plus a read-only `asyncio` TCP connect scan). For the local model you still need llama.cpp's `llama-server` (or Ollama with `--backend ollama`). See [POC_README.md](POC_README.md) for the full setup, safety rules and known limits.
 
 In a source checkout, run data (`runs/`, `models/`, `results/`, `logs/`) is written to the repository root. A packaged exe uses `%LOCALAPPDATA%\HomeCastle\`.
 
@@ -129,9 +129,9 @@ The UI smoke test needs Node.js and is skipped if `node` is missing.
 
 ## Safety rules (enforced in code, not by the model)
 
-The model can only name an action from a fixed list; the app builds the command itself. Nothing runs before Approve, and one click runs one command once. Targets must be private addresses inside the confirmed subnet, and the home-network lock blocks other networks. Stage order is enforced. The local servers listen on 127.0.0.1 only. Model downloads come only from huggingface.co and are refused if the SHA-256 does not match the pinned value. No telemetry.
+The model can only name an action from a fixed list; the app builds the scan plan itself. Nothing runs before Approve, and one click runs one look once. Targets must be private addresses inside the confirmed subnet, and the home-network lock blocks other networks. Stage order is enforced. The local servers listen on 127.0.0.1 only. Model downloads come only from huggingface.co and are refused if the SHA-256 does not match the pinned value. No telemetry.
 
-Scans do not pass NSE scripts. The command check rejects flags that are not on the allowlist.
+The built-in scanner never leaves the saved RFC1918 home subnet, never logs in, and never writes to a device.
 
 ## Build the exe
 
@@ -139,7 +139,7 @@ See [packaging/BUILD.md](../packaging/BUILD.md) and [packaging/README.md](../pac
 
 ## Credits and third-party software
 
-- [Nmap](https://nmap.org/) does the device discovery and port checks. Nmap's installer can also install [Npcap](https://npcap.com/), which improves discovery. Npcap's free license does not allow bundling it into another installer silently, so Home Castle does not ship it; you install it yourself from the official site.
+- Home Castle's built-in scanner uses Windows `iphlpapi` `SendARP` and Python `asyncio` TCP connects. It needs no extra driver or third-party scan tool.
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) runs the local model through `llama-server`. [Ollama](https://ollama.com/) is supported as an option.
 - [pywebview](https://pywebview.flowrl.com/) shows the chat window, and [psutil](https://github.com/giampaolo/psutil) helps list programs. Both are installed from PyPI.
 - Models listed in [app/models_manifest.json](../app/models_manifest.json), downloaded from Hugging Face after you approve:

@@ -26,8 +26,7 @@
     ],
     "max_rate_pps": 100,
     "max_retries": 1,
-    "top_ports": 100,
-    "nmap_path": null
+    "top_ports": 100
   },
   "auto_summarize": true,
   "max_devices_in_prompt": 80,

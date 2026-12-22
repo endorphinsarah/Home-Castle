@@ -34,8 +34,10 @@ def sentence(r: dict) -> tuple[str, str]:
         return "app", "A newer suggestion replaced an older waiting one."
     if e == "proposal_expired":
         return "app", "A waiting suggestion expired after 10 minutes without an answer."
-    if e == "nmap_finished":
-        return "app", f"The scan finished in {g('seconds')} seconds" + ("" if g("exit_code", 0) == 0 else f" (it reported a problem, code {g('exit_code')})") + "."
+    if e in ("scan_finished", "nmap_finished"):
+        return "app", f"The look around finished in {g('seconds')} seconds" + ("" if g("exit_code", 0) == 0 else " (it reported a problem)") + "."
+    if e == "arp_fallback_finished":
+        return "app", f"The look around finished in {g('seconds')} seconds."
     if e == "scan_cancelled":
         return "you", "You cancelled a scan. Nothing was changed on any device."
     if e == "verify_result":

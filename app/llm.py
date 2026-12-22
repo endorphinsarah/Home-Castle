@@ -575,9 +575,9 @@ class LLMManager:
             else:
                 e = self.entry()
                 if e is None:
-                    self.state, self.message = "needs_setup", "choose a model in the setup card"
+                    self.state, self.message = "needs_setup", "Choose a helper on the setup card"
                 elif not (self._models_dir() / e["file"]).is_file():
-                    self.state, self.message = "model_missing", f"{e['file']} not downloaded yet"
+                    self.state, self.message = "model_missing", "The helper file is not downloaded yet"
                 else:
                     self.start()
         except Exception as ex:

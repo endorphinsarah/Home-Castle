@@ -1,10 +1,10 @@
 ; Inno Setup 6 script for Home Castle. Compile with:  ISCC.exe installer.iss
 ; Per-user install, no admin needed. It installs ONLY the app folder produced by PyInstaller.
-; It does not install nmap, Npcap, WebView2 or the model, and it changes no network settings.
+; It does not install extra scan tools, WebView2 or the model, and it changes no network settings.
 #define MyAppName "Home Castle"
 ; Fallback version for local builds. CI passes /DMyAppVersion from app/main.py APP_VERSION.
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.3"
+  #define MyAppVersion "0.1.4"
 #endif
 #define MyAppExe "HomeCastle.exe"
 
@@ -32,8 +32,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExe}
 ; Close a running HomeCastle.exe during install/uninstall so files are not locked.
+; AppMutex is intentionally omitted: Inno Setup checks AppMutex BEFORE InitializeUninstall,
+; and /SUPPRESSMSGBOXES would hide the "please close the app" dialog and abort silently.
 CloseApplications=force
-AppMutex=HomeCastleAppMutex
 
 [Files]
 Source: "dist\HomeCastle\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion createallsubdirs
@@ -64,13 +65,52 @@ begin
          or RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\' + WebView2Guid, 'pv', v);
 end;
 
+function HomeCastleStillRunning(): Boolean;
+begin
+  Result := CheckForMutexes('HomeCastleAppMutex');
+end;
+
+function CloseHomeCastle(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  { Hidden taskkill, then wait so file handles and the app mutex can drop. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM HomeCastle.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if ResultCode = 0 then
+    Sleep(500);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM HomeCastle.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM HomeCastle.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  { 128 = no such process. Anything else means Home Castle is still running or could not be closed. }
+  Result := (ResultCode = 128) and (not HomeCastleStillRunning());
+end;
+
+function EnsureHomeCastleClosed(): Boolean;
+begin
+  Result := True;
+  if CloseHomeCastle() then
+    Exit;
+  MsgBox('Home Castle is still running. Please close Home Castle and try uninstalling again.', mbError, MB_OK);
+  Result := False;
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := True;
+  if not EnsureHomeCastleClosed() then
+  begin
+    Result := False;
+    Exit;
+  end;
   if not WebView2Installed() then
     MsgBox('Microsoft Edge WebView2 Runtime was not found. Windows 11 normally has it. ' +
            'If the app window stays blank, install it from https://developer.microsoft.com/microsoft-edge/webview2/',
            mbInformation, MB_OK);
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := EnsureHomeCastleClosed();
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;

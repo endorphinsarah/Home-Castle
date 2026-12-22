@@ -1,4 +1,4 @@
-"""Read-only facts about this PC: adapter subnets, ARP cache, hardware, and whether nmap / Npcap are installed."""
+"""Read-only facts about this PC: adapter subnets, ARP cache, and hardware."""
 from __future__ import annotations
 
 import json
@@ -69,45 +69,6 @@ def local_ipv4s(candidates: list[dict]) -> list[str]:
     except OSError:
         pass
     return sorted(ips)
-
-
-def find_nmap(configured: str | None = None) -> str | None:
-    if configured and os.path.isfile(configured):
-        return configured
-    w = shutil.which("nmap")
-    if w:
-        return w
-    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
-        if base:
-            p = os.path.join(base, "Nmap", "nmap.exe")
-            if os.path.isfile(p):
-                return p
-    return None
-
-
-def npcap_present() -> bool:
-    """True when Npcap (or a WinPcap-compatible wpcap.dll) looks installed. Never installs anything."""
-    if not IS_WIN:
-        return False
-    root = os.environ.get("SystemRoot", r"C:\Windows")
-    candidates = [
-        os.path.join(root, "System32", "Npcap", "wpcap.dll"),
-        os.path.join(root, "System32", "wpcap.dll"),
-        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Npcap", "wpcap.dll"),
-    ]
-    if any(os.path.isfile(p) for p in candidates):
-        return True
-    try:
-        import winreg
-        for sub in (r"SYSTEM\CurrentControlSet\Services\npcap", r"SOFTWARE\Npcap"):
-            try:
-                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, sub):
-                    return True
-            except OSError:
-                continue
-    except Exception:
-        pass
-    return False
 
 
 def webview2_status() -> dict:

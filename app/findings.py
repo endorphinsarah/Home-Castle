@@ -101,7 +101,7 @@ def derive_findings(inventory: dict | None, verifications: dict | None = None) -
             if not r:
                 continue
             out.append(Finding(_fid(r["check"], d["ip"], p["port"]), r["check"], r["severity"], r["title"], r["what"],
-                               f"{d['ip']} {p['proto']}/{p['port']} open" + (f" ({p['service']})" if p.get("service") else "") + ". Found by nmap -sT (TCP connect) in the top-100 ports scan.",
+                               f"{d['ip']} {p['proto']}/{p['port']} open" + (f" ({p['service']})" if p.get("service") else "") + ". Found by the built-in read-only door check.",
                                r["fix"], r["simple"], d["ip"], d.get("mac"), p["port"], p.get("proto") or "tcp", True))
         if len(ports) > 8:
             r = GENERIC_MANY_PORTS

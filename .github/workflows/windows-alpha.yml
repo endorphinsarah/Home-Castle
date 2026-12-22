@@ -163,6 +163,13 @@ jobs:
             throw "Installed selftest failed with exit code $selftestExit"
           }
 
+          # Prove uninstall works while HomeCastle.exe is still running.
+          $running = Start-Process -FilePath $appExe -ArgumentList @("--backend", "stub") -PassThru -WorkingDirectory $installDir
+          Start-Sleep -Seconds 6
+          $running.Refresh()
+          if ($running.HasExited) { throw "HomeCastle.exe exited before the uninstall-while-running check (exit $($running.ExitCode))" }
+          Write-Host "HomeCastle.exe is running as PID $($running.Id) before uninstall"
+
           # Run the exact registry UninstallString. cmd /s /c preserves the embedded quotes.
           # Inno's unins000.exe copies itself to %TEMP%, starts that copy, and exits immediately,
           # so wait for the temp uninstaller to finish and for the install folder to disappear.
@@ -190,6 +197,14 @@ jobs:
             if (-not (Test-Path $installDir) -and $uninstallers.Count -eq 0) { break }
             Start-Sleep -Milliseconds 500
           } while ((Get-Date) -lt $deadline)
+
+          if (Get-Process -Name "HomeCastle" -ErrorAction SilentlyContinue) {
+            throw "HomeCastle.exe was still running after uninstall"
+          }
+          if (-not $running.HasExited) {
+            $running.Refresh()
+            if (-not $running.HasExited) { throw "The HomeCastle.exe process started before uninstall is still running" }
+          }
 
           if (Test-Path $installDir) {
             Write-Host "Remaining files under ${installDir}:"
@@ -232,7 +247,7 @@ jobs:
           test -f "$exe"
           test -f "$zip"
           if gh release view "v$VERSION" >/dev/null 2>&1; then
-            echo "Release v${VERSION} already exists. Bump the version before publishing (e.g. 0.1.3 -> 0.1.4, rolling 0.1.9 -> 0.2.0)."
+            echo "Release v${VERSION} already exists. Bump the version before publishing (e.g. 0.1.4 -> 0.1.5, rolling 0.1.9 -> 0.2.0)."
             exit 1
           fi
           gh release create "v$VERSION" "$exe" "$zip" --title "$title" --notes "$notes" --target main

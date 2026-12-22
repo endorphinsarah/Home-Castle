@@ -88,8 +88,7 @@ Runtime: default llama.cpp `llama-server` (loopback only, random port, API key, 
 | Ollama | optional runtime | user | all | loopback only; check OLLAMA_HOST |
 | Qwen4 Cyber / Inkling 2 Mini Cyber GGUF | core (one of) | none (data) | all | SHA-256 pinned |
 | Python 3.12 + venv, Git | core | user | all | pinned deps |
-| nmap + ndiff | core | user; admin only if the human ticks the box | 1,2,5,6 | `-sn`/`-sT` only in the PoC; later: NSE `safe and not external and not broadcast` only; per-run gate |
-| Npcap | core, optional | admin driver, installed by the human | 1 | cannot be bundled silently (licence); app links to it and falls back to connect scans |
+| Built-in scanner (`SendARP` + `asyncio` TCP connect) | core | user; no admin, no extra driver | 1,2,5,6 | RFC1918 home subnet only; read-only; per-run Approve gate |
 | Wireshark/tshark | core | admin only while capturing | 1,2,5 | gate shows interface, duration, filter |
 | HardeningKitty (Windows) / Lynis (Linux) | core | user/admin for some checks | 4 | audit mode only, no upload |
 | upnpc | high value | user | 2 | list only |
@@ -103,7 +102,7 @@ Runtime: default llama.cpp `llama-server` (loopback only, random port, API key, 
 
 | # | Stage | Read-only checks | Model explains | Human gate | Checkable done |
 |---|---|---|---|---|---|
-| 1 | Inventory (BUILT) | nmap -sn, top-100 -sT, ARP cache, optional tshark | device types, new/missing, questions | typed subnet; approval card per scan | inventory.json + ledger complete, no out-of-scope target |
+| 1 | Inventory (BUILT) | built-in SendARP discovery, common-door TCP checks, ARP cache | device types, new/missing, questions | typed subnet; approval card per scan | inventory.json + ledger complete, no out-of-scope target |
 | 2 | High-priority exposures | upnpc -l, safe NSE on gateway, WAN check by consent, manual default-cred/WPS/firmware checks | why it matters, fix options | per-run target gate; no fixes here | all six classes have a status with evidence |
 | 3 | Segmentation | NetWarden read tools, tofu plan | segment plan, rules, rollback | human performs/approves each change | every device assigned; rollback per change |
 | 4 | Config hardening | HardeningKitty/Lynis audit, router settings read | each failed check, exact change, risk | one change at a time, typed phrase | before/after + rollback per change |
@@ -199,7 +198,7 @@ Sarah approved the full set ("All of them sound great") and asked to start with 
 | 9 | "Explain more simply" on a finding | v1 starter | The local model rewrites text only; a built-in plain version is the fallback when the model is unavailable |
 | 10 | "Verify this fix" (re-check one host, one port) | v1 starter | Closes the loop after a manual fix; it has its own approval card and can never become a wider scan |
 | 11 | Suggested next-action chips | v1 starter | Fewer typed commands; chips come from code, so the model cannot add actions |
-| 12 | Status bar: model health, nmap/Npcap, network, VPN, offline | v1 starter | Problems show up before they cause an error |
+| 12 | Status bar: helper health, network, VPN, offline | v1 starter | Problems show up before they cause an error |
 | 13 | Scan history browser | v1 starter | Open an earlier run and compare, with path-traversal protection |
 | 14 | Home-network lock (Wi-Fi name + router MAC + subnet), VPN warning, public ranges refused | v1 starter | Prevents scanning a café, a neighbour or a work network by mistake |
 | 15 | Dark/light theme, text size, plain or technical wording | v1 starter | Accessibility and comfort for long sessions (saved on this PC only) |
@@ -235,7 +234,7 @@ flowchart TB
 
   subgraph WIN["Home Castle window (v1 layout)"]
     direction TB
-    SB["STATUS BAR<br/>model dot + Restart | nmap + Npcap or basic mode |<br/>Wi-Fi name, subnet, home check | VPN warning | Offline mode"]:::bar
+    SB["STATUS BAR<br/>helper dot + Restart |<br/>Wi-Fi name, subnet, home check | VPN warning | Offline mode"]:::bar
     NAV["Buttons: About | History | Audit log | Is everything working? | Settings"]:::bar
     ST["STAGE TRACKER<br/>1 Inventory (current) -> 2 Exposures, 3 Segmentation,<br/>4 Config, 5 Verification (locked) -> 6 Differential"]:::bar
     subgraph BODY["Chat on the left, cards on the right (a card hides when it has nothing to show)"]
