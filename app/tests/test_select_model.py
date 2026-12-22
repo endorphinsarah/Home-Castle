@@ -31,7 +31,7 @@ def test_manifest_integrity():
 def test_8gb_gpu_needs_partial_offload_with_cpu_moe():
     r = pick(gpu(8192, 7311), 32)
     assert r["mode"] == "partial_offload" and r["pick"]["id"] == "inkling-cyber-iq4-nl"
-    assert r["llama_server_extra_args"] == ["--cpu-moe"] and "system RAM" in r["reason"]
+    assert r["llama_server_extra_args"] == ["--cpu-moe"] and "regular memory" in r["reason"]
 
 
 def test_12gb_gpu_still_not_a_full_fit_because_of_overhead():
@@ -57,7 +57,7 @@ def test_6gb_gpu_with_16gb_ram_falls_to_smaller_offload_model():
 
 def test_6gb_gpu_with_8gb_ram_nothing_fits():
     r = pick(gpu(6144, 5500), 8)
-    assert r["mode"] == "none" and r["pick"] is None and "No listed model fits" in r["reason"]
+    assert r["mode"] == "none" and r["pick"] is None and "No listed AI helper fits" in r["reason"]
 
 
 def test_no_gpu_big_ram_is_cpu_only_and_slow_warning_in_reason():

@@ -15,7 +15,7 @@
 <body>
 <div id="booterror" class="card errorcard" role="alert">
   <h2>Starting Home Castle…</h2>
-  <div>If this message stays on screen, the window controls did not start. Close the app and open it again. During alpha testing, send <code>%LOCALAPPDATA%\HomeCastle\logs\app.log</code>.</div>
+  <div>If this message stays on screen, the window controls did not start. Close the app and open it again. If you are helping with testing, send the help file named in Is everything working?</div>
 </div>
 <header>
   <h1>Home Castle</h1>
@@ -23,21 +23,21 @@
   <nav aria-label="More">
     <button class="linkbtn" id="lnkAbout">What this app does</button>
     <button id="lnkHistory">History</button>
-    <button id="lnkAudit">Audit log</button>
+    <button id="lnkAudit">What the app did</button>
     <button id="lnkCheck">Is everything working?</button>
     <button id="lnkSettings">Settings</button>
   </nav>
 </header>
-<div id="stages" aria-label="Hardening stages"></div>
+<div id="stages" aria-label="Castle steps"></div>
 <div id="progressline" aria-live="polite"></div>
 <div id="stagebar" class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="stagebarfill"></div></div>
 <main>
   <section id="left">
     <div id="chat" aria-live="polite"></div>
     <div id="composer">
-      <input type="text" id="msg" placeholder="Ask about your network, or say &quot;start&quot;..." autocomplete="off" aria-label="Message">
+      <input type="text" id="msg" placeholder="Ask about your home network, or say &quot;start&quot;..." autocomplete="off" aria-label="Message">
       <button id="send">Send</button>
-      <button id="next" class="secondary" title="Ask the app (not the model) for the next allowed step">Next step</button>
+      <button id="next" class="secondary" title="Ask Home Castle for the next allowed step">Next step</button>
     </div>
   </section>
   <aside id="right">
@@ -47,7 +47,7 @@
     <div class="card" id="approvals"></div>
     <div class="card" id="job"></div>
     <div class="card" id="modelcard"></div>
-    <div class="card" id="subnet"></div>
+    <div class="card" id="homenet"></div>
     <div class="card hidden" id="spotlight"></div>
     <div class="card hidden" id="findings"></div>
     <div class="card hidden" id="changes"></div>
@@ -55,7 +55,7 @@
     <div class="card" id="gpucard"></div>
   </aside>
 </main>
-<div id="logfoot">Diagnostic log: %LOCALAPPDATA%\HomeCastle\logs\app.log</div>
+<div id="logfoot">If something goes wrong, Is everything working? shows the help file to send.</div>
 <div id="overlay" class="overlay hidden"></div>
 <script src="/boot.js"></script>
 <script src="/app.js"></script>

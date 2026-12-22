@@ -18,13 +18,14 @@ def sentence(r: dict) -> tuple[str, str]:
     e = r.get("event", "")
     g = lambda k, d="": r.get(k, d)
     if e == "subnet_confirmed":
-        return "you", f"You confirmed your home network {g('cidr')} by typing it."
+        label = g("label") or (f"Wi-Fi '{g('ssid')}'" if g("ssid") else "your home network")
+        return "you", f"You confirmed {label}."
     if e == "home_network_saved":
-        return "you", f"Saved {g('cidr')}" + (f" (Wi-Fi '{g('ssid')}')" if g("ssid") else "") + " as your home network."
+        return "you", ("Saved Wi-Fi '" + g("ssid") + "' as your home network." if g("ssid") else "Saved this connection as your home network.")
     if e == "home_network_refused":
         return "refused", f"Refused to scan: {g('reason')}"
     if e == "proposal_created":
-        who = {"model": "the local model", "rules": "the app", "user_setup": "your setup choice", "user": "you"}.get(g("origin"), g("origin"))
+        who = {"model": "the AI helper", "rules": "the app", "user_setup": "your setup choice", "user": "you"}.get(g("origin"), g("origin"))
         return "app", f"A step was suggested by {who}: {g('command')}. Nothing ran yet."
     if e == "proposal_approved":
         return "you", f"You approved: {g('command')}" + (" (as administrator)" if g("elevated") else "")
@@ -43,13 +44,13 @@ def sentence(r: dict) -> tuple[str, str]:
     if e == "verify_result":
         return "app", f"Re-check of one item: {g('result').replace('_', ' ')} ({g('finding')})."
     if e == "model_summary":
-        return "model", f"The local model wrote a summary ({g('seconds')} s). It could not run anything."
+        return "model", f"The AI helper wrote a summary ({g('seconds')} s). It could not run anything."
     if e == "model_action_refused":
-        return "refused", f"The app refused a step the model suggested: {g('reason')}"
+        return "refused", f"The app refused a step the AI helper suggested: {g('reason')}"
     if e == "model_choice":
-        return "you", f"You chose the model {g('model_id')}."
+        return "you", "You chose an AI helper."
     if e == "model_ready":
-        return "app", "The local model finished downloading and loaded."
+        return "app", "The AI helper finished downloading and is ready."
     if e == "results_zipped":
         return "you", "You saved a results zip" + (" with hardware IDs masked" if g("redacted") else "") + "."
     if e == "report_written":

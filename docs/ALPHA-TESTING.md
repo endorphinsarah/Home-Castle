@@ -8,7 +8,7 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## Your try-out, in order
 
-1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.4/HomeCastle-Setup-0.1.4.exe)
+1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.5/HomeCastle-Setup-0.1.5.exe)
 2. 🖱️ Double-click Home Castle
 3. 📖 Read the welcome card and click **Got it**
 4. 💻 Glance at the computer check (graphics card and memory)
@@ -22,16 +22,16 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 - Use your Windows 11 home PC.
 - Be on your home Wi-Fi, not a phone hotspot, work network, or hotel.
-- If a VPN is on, turn it off for this test. A VPN hides home devices, and the app will say so.
+- If a VPN is on, pause it for this test. Home Castle will ask you to pause it before checking your home network.
 - You do not need to install any extra looking-around tools. Home Castle already knows how to look at your home network.
 
 ## 1. Download and install Home Castle
 
-1. Download [HomeCastle-Setup-0.1.4.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.4/HomeCastle-Setup-0.1.4.exe).
+1. Download [HomeCastle-Setup-0.1.5.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.5/HomeCastle-Setup-0.1.5.exe).
 2. Double-click the file to install Home Castle. Setup installs with no extra wizard clicks and then opens Home Castle.
 3. If Windows shows a blue warning, click **More info**, then **Run anyway**. This early test build is not signed yet.
 
-If you would rather not install, download the portable zip [HomeCastle-0.1.4-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.4/HomeCastle-0.1.4-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
+If you would rather not install, download the portable zip [HomeCastle-0.1.5-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.5/HomeCastle-0.1.5-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
 
 You can also open the [releases page](https://github.com/endorphinsarah/Home-Castle/releases) and pick the same files there.
 
@@ -52,7 +52,7 @@ If no window appears:
 
 ## 3. Read the computer check
 
-On the **Model setup** card, before you click anything else, look for:
+On the **AI helper setup** card, before you click anything else, look for:
 
 - Your graphics card name, and about how much graphics memory it has. On the test PC we hope to see the RTX 3070 Ti and about 8 GB.
 - How much regular memory (RAM) the PC has. Write that number down. It is what the app uses to suggest a helper that fits.
@@ -63,7 +63,7 @@ If it says no graphics card was found, or the memory looks like only 4 GB, write
 
 ## 4. Practice mode first
 
-1. On Model setup, click **Practice offline (no download)**.
+1. On AI helper setup, click **Practice offline (no download)**.
 2. The status dot should turn green and say practice mode.
 3. The chat can answer, with built-in replies. It does not use your graphics card, and it does not download anything.
 4. Practice mode lasts until you close the app.
@@ -79,13 +79,12 @@ If you already have that program and you want to try a real helper after practic
 
 ## 5. Confirm your home network
 
-1. On **Your network**, you should see your home Wi-Fi or cable, and an address like `192.168.1.0/24`.
-2. Type that address exactly as shown, including the slash and the number after it. That is how you tell the app, "yes, this is my home."
-3. Click **Confirm subnet**.
-4. The first time, the app saves this as home. Later, on a different Wi-Fi, it should refuse to look around and tell you why.
-5. If you are at home and it says this is not the saved home network, do not force it unless you changed router or Wi-Fi name. **Save this as my home network** is only for that case, and you still type the address.
+1. On **Your home network**, you should see a plain name such as **Wi-Fi: HomeWifi** or **Wired connection (Ethernet)**. You should not need to type anything.
+2. Click **Yes, I'm on my home network**.
+3. The first time, the app saves this as home. Later, on a different Wi-Fi, it should refuse to look around and tell you why.
+4. If you are at home and it says this is not the saved home network, do not force it unless you changed router or Wi-Fi name. **This is my home network now** is only for that case.
 
-If it says no network was found, connect to home Wi-Fi or cable and start the app again.
+If it says no network was found, connect to home Wi-Fi or cable and start the app again. If it says this doesn't look like a private home network, you are not on a home Wi-Fi or cable connection.
 
 ## 6. Count your bricks (step 1)
 
@@ -127,8 +126,8 @@ Results stay on this PC, in a folder you can open by pasting this into File Expl
 Send:
 
 1. What you clicked, in order, and the exact sentence on screen. A photo is enough.
-2. Whether you used practice mode, or the words under Model setup if something went wrong.
-3. The graphics card and memory line from the Model setup card.
+2. Whether you used practice mode, or the words under AI helper setup if something went wrong.
+3. The graphics card and memory line from the AI helper setup card.
 4. Whether the Approve card said **Look around my home network**.
 5. The hidden report, if a look finished.
 6. `feedback.md` from the visit folder.

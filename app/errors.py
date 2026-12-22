@@ -14,39 +14,39 @@ class PolicyError(Exception):
 
 
 CATALOG: dict[str, dict] = {
-    "model_oom": {"title": "The local model ran out of memory",
-                  "message": "The model is too big for the free memory on this PC right now (often because a game or browser is using the graphics card).",
-                  "next_step": "Use the Free up GPU card to close heavy apps, or pick a smaller model in Model setup, then press Restart model."},
-    "port_busy": {"title": "The model could not start (port in use)",
-                  "message": "Something else on this PC is using the local port the model wanted.",
-                  "next_step": "Press Restart model. If it keeps happening, close other copies of this app or Ollama and try again."},
+    "model_oom": {"title": "The AI helper ran out of memory",
+                  "message": "The AI helper is too big for the free memory on this PC right now (often because a game or browser is using the graphics card).",
+                  "next_step": "Use the Free up graphics memory card to close heavy apps, or pick a smaller helper, then press Restart."},
+    "port_busy": {"title": "The AI helper could not start",
+                  "message": "Something else on this PC is already using the spot the AI helper wanted.",
+                  "next_step": "Press Restart. If it keeps happening, close other copies of this app and try again."},
     "no_network": {"title": "No home network found",
-                   "message": "I could not find an active network connection with a router.",
-                   "next_step": "Connect this PC to your home Wi-Fi or cable, then restart this app."},
+                   "message": "I could not find an active home connection with a router.",
+                   "next_step": "Connect this PC to your home Wi-Fi or cable, then open this app again."},
     "wrong_network": {"title": "This does not look like your saved home network",
-                      "message": "To protect other people's networks, I only scan the network you saved as home.",
-                      "next_step": "If you are at home, check you are on your usual Wi-Fi. If you moved or changed routers, use Save this as my home network."},
-    "vpn_active": {"title": "A VPN looks active",
-                   "message": "With a VPN on, your home devices may be unreachable and results can be incomplete.",
-                   "next_step": "Turn the VPN off while you scan, then press Next step again."},
-    "out_of_scope": {"title": "That address is not on your home network",
-                     "message": "The app only ever looks at private home-network addresses (like 192.168.x.x) and refuses everything else, including the internet.",
-                     "next_step": "Nothing to fix: no scan was started. Pick your home network adapter instead."},
-    "model_missing": {"title": "The model is not downloaded yet",
-                      "message": "The local model file has not been downloaded.",
-                      "next_step": "Use the Model setup card, then approve the download."},
-    "model_hash": {"title": "The model file failed its safety check",
-                   "message": "The file's fingerprint (SHA-256) did not match, so the app refuses to use it.",
-                   "next_step": "Delete the file in the models folder and approve the download again."},
+                      "message": "Home Castle stays locked to your home network, so it only looks at the network you saved as home.",
+                      "next_step": "If you are at home, check you are on your usual Wi-Fi. If you moved or changed routers, use This is my home network now."},
+    "vpn_active": {"title": "Please pause your VPN",
+                   "message": "Please pause your VPN while checking your home network. With a VPN on, home devices may be hidden.",
+                   "next_step": "Pause the VPN, then confirm your home network again."},
+    "out_of_scope": {"title": "This doesn't look like a private home network",
+                     "message": "This doesn't look like a private home network. Home Castle only looks at your own home Wi-Fi or cable, never the internet or someone else's network.",
+                     "next_step": "Connect to your home Wi-Fi or cable, then try again. No look-around was started."},
+    "model_missing": {"title": "The AI helper is not downloaded yet",
+                      "message": "The AI helper file has not been downloaded.",
+                      "next_step": "Use the Helper setup card, then approve the download."},
+    "model_hash": {"title": "The AI helper file failed its safety check",
+                   "message": "The file's fingerprint did not match, so the app refuses to use it.",
+                   "next_step": "Delete the file in the helpers folder and approve the download again."},
     "disk_full": {"title": "Not enough free disk space",
-                  "message": "There is not enough room to download the model.",
-                  "next_step": "Free up some disk space (or pick a smaller model), then approve the download again."},
-    "llama_missing": {"title": "The model engine (llama-server) is missing",
-                      "message": "The app could not find llama-server next to it.",
-                      "next_step": "Press Practice offline (no download) on the Model setup card, or install llama-server and restart."},
-    "no_webview2": {"title": "The app window runtime (WebView2) is missing",
-                    "message": "Windows needs Microsoft Edge WebView2 to show this window. Windows 11 usually already has it.",
-                    "next_step": "Install the WebView2 Evergreen runtime from Microsoft, then start Home Castle again.",
+                  "message": "There is not enough room to download the AI helper.",
+                  "next_step": "Free up some disk space (or pick a smaller helper), then approve the download again."},
+    "llama_missing": {"title": "The AI helper program is missing",
+                      "message": "The app could not find the helper program next to it.",
+                      "next_step": "Press Practice offline (no download) on the Helper setup card, or install the helper program and open the app again."},
+    "no_webview2": {"title": "The window helper is missing",
+                    "message": "Windows needs a Microsoft window helper to show this app. Windows 11 usually already has it.",
+                    "next_step": "Install the Microsoft window helper from Microsoft, then start Home Castle again.",
                     "link": "https://developer.microsoft.com/microsoft-edge/webview2/"},
     "uac_declined": {"title": "Administrator permission was not given",
                      "message": "Windows asked for permission and it was not granted, so nothing ran.",
@@ -54,9 +54,9 @@ CATALOG: dict[str, dict] = {
     "scan_failed": {"title": "The look around did not finish",
                     "message": "Home Castle stopped before it finished looking at your home network.",
                     "next_step": "Press Next step and Approve again. If it repeats, press Copy details and include it in your feedback."},
-    "model_not_ready": {"title": "The local model is not ready",
-                        "message": "The model is still loading, asleep, or not set up.",
-                        "next_step": "Wait a moment, or press Restart model. The Next step button works without the model."},
+    "model_not_ready": {"title": "The AI helper is not ready",
+                        "message": "The AI helper is still loading, resting, or not set up.",
+                        "next_step": "Wait a moment, or press Restart. The Next step button works without the helper."},
     "scan_cancelled": {"title": "Scan cancelled", "message": "You stopped the scan. Nothing on your devices was changed.",
                        "next_step": "Press Next step to start it again whenever you like."},
     "unknown": {"title": "Something went wrong", "message": "An unexpected problem happened. Nothing on your devices was changed.",
@@ -66,10 +66,10 @@ CATALOG: dict[str, dict] = {
 PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), c) for p, c in [
     (r"out of memory|cudamalloc|cuda error|failed to allocate|bad_alloc|\boom\b", "model_oom"),
     (r"address already in use|winerror 10048|port \d+ .*in use|only one usage of each socket", "port_busy"),
-    (r"no active network adapter|no network adapter|network is unreachable", "no_network"),
-    (r"saved home network|different network|not your home network", "wrong_network"),
+    (r"no home network was found|no active network|no network adapter|network is unreachable", "no_network"),
+    (r"saved home network|different network|not your home network|stays locked to your home network", "wrong_network"),
     (r"vpn", "vpn_active"),
-    (r"private rfc1918|not inside private|public addresses|is outside|not the confirmed subnet|pick one of the detected", "out_of_scope"),
+    (r"doesn't look like a private home network|private rfc1918|not inside private|public addresses|is outside|not your confirmed home network|pick one of the home connections", "out_of_scope"),
     (r"not enough free disk", "disk_full"),
     (r"sha-256|checksum|fingerprint", "model_hash"),
     (r"llama-server not found", "llama_missing"),
@@ -121,19 +121,19 @@ def self_check(f: dict) -> dict:
     code = {"model_missing": "model_missing", "needs_setup": "model_missing"}.get(st) or classify(f.get("model_message")) if lvl != "ok" else None
     if code == "unknown":
         code = "model_not_ready"
-    add("model", lvl, "Local helper", "Ready.", code, str(f.get("model_message") or ""))
+    add("model", lvl, "AI helper", "Ready.", code, str(f.get("model_message") or ""))
     add("network", "ok" if f.get("subnets_found") else "bad", "Home network found", "Found.", "no_network")
     h = f.get("home_status")
     add("home", "bad" if h == "mismatch" else ("ok" if h in ("match", "unsaved", None) else "warn"), "Same network as your saved home", "Matches (or not saved yet).", "wrong_network")
-    add("vpn", "warn" if f.get("vpn") else "ok", "No VPN in the way", "No VPN detected.", "vpn_active", ", ".join(f.get("vpn") or []))
+    add("vpn", "bad" if f.get("vpn") else "ok", "No VPN in the way", "No VPN detected.", "vpn_active", ", ".join(f.get("vpn") or []))
     free = f.get("disk_free_gb")
     add("disk", "ok" if free is None or free >= 2 else "bad", "Free disk space", "Enough space.", "disk_full", f"{free} GB free" if free is not None else "")
-    add("data", "ok" if f.get("data_writable", True) else "bad", "Can save results", "Results folder is writable.", "unknown")
-    add("local_only", "ok" if f.get("loopback_only", True) else "bad", "App only talks to this PC", "Local server is bound to 127.0.0.1 only.", "unknown")
+    add("data", "ok" if f.get("data_writable", True) else "bad", "Can save results", "Results can be saved on this PC.", "unknown")
+    add("local_only", "ok" if f.get("loopback_only", True) else "bad", "App only talks to this PC", "This app only talks to this computer.", "unknown")
     if f.get("webview2") is True:
-        add("webview2", "ok", "App window runtime (WebView2)", "Found.")
+        add("webview2", "ok", "Window helper", "Found.")
     elif f.get("webview2") is False:
-        add("webview2", "bad", "App window runtime (WebView2)", "Found.", "no_webview2")
+        add("webview2", "bad", "Window helper", "Found.", "no_webview2")
     worst = "bad" if any(r["level"] == "bad" for r in rows) else ("warn" if any(r["level"] == "warn" for r in rows) else "ok")
     summary = {"ok": "Everything looks good.", "warn": "Works, with a few things you may want to fix.", "bad": "Something needs fixing before you can scan."}[worst]
     first = next((r for r in rows if r["level"] == "bad"), None) or next((r for r in rows if r["level"] == "warn"), None)

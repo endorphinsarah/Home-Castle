@@ -15,10 +15,10 @@ const btn = (n, label) => find(n, (x) => x.tag === "button" && txt(x) === label)
 
 function baseState() {
   return { llm: { state: "ready", message: "Ready.", label: "Ready", needs_choice: false }, stages: [1, 2, 3, 4, 5, 6].map((n) => ({ n, id: "s" + n, label: "Stage" + n, status: n === 1 ? "current" : "locked", hint: "later" })), history: [], pending: [], job: { status: "idle" },
-    candidates: [{ index: 0, alias: "Wi-Fi", ip: "192.168.1.20", prefix: 24, cidr: "192.168.1.0/24" }], locked_subnet: null, setup: [], inventory: null, summary: null, findings: [], spotlight: [], changes: { headline: "x", lines: [] },
+    candidates: [{ index: 0, alias: "Wi-Fi", ip: "192.168.1.20", prefix: 24, cidr: "192.168.1.0/24" }], home_connections: [{ index: 0, label: "Wi-Fi: HomeWifi" }], locked_subnet: null, home_confirmed: false, setup: [], inventory: null, summary: null, findings: [], spotlight: [], changes: { headline: "x", lines: [] },
     settings: { theme: "dark", text_scale: 1.2, plain_language: true, first_run_ack: false, idle_unload_minutes: 15, reminder: { enabled: false, every_days: 30, time: "19:00" } },
-    status: { model: { dot: "green", label: "Helper ready", state: "ready", can_restart: true }, tools: { scanner: "builtin", mode: "Built-in home network finder" }, network: { ssid: "HomeWifi", cidr: "192.168.1.0/24", adapter: "Wi-Fi", home: { status: "match", plain: "ok" }, vpn: [] }, offline: { offline: true, label: "Offline" } },
-    chips: [{ label: "Check common ports (next step)", kind: "next", value: "" }],
+    status: { model: { dot: "green", label: "Helper ready", state: "ready", can_restart: true }, tools: { scanner: "builtin", mode: "Built-in home network finder" }, network: { ssid: "HomeWifi", label: "Wi-Fi: HomeWifi", connections: [{ index: 0, label: "Wi-Fi: HomeWifi" }], private: true, home: { status: "match", plain: "ok" }, vpn: [] }, offline: { offline: true, label: "Offline" } },
+    chips: [{ label: "Check common doors (next step)", kind: "next", value: "" }],
     starter_chips: ["What does this app do?", "Find the devices on my network", "Is everything working?", "What can you never do?"].map((l) => ({ label: l, kind: "ui", value: "about" })),
     device_types: [{ id: "camera", label: "Camera", icon: "C" }, { id: "tv", label: "TV", icon: "T" }], last_zip: null, run_dir: null };
 }
@@ -51,8 +51,10 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
   assert(!/\bScan the internet/.test(txt(ids.firstrun)) && !/\bLook at the devices/.test(txt(ids.firstrun)), "about lists must not use bare infinitives");
   assert.strictEqual(root.attrs["data-theme"], "dark"); assert.strictEqual(root.style.fontSize, "18px");
   const bar = txt(ids.statusbar);
-  for (const w of ["Helper ready", "HomeWifi", "home \u2713", "Offline mode"]) assert(bar.includes(w), "status bar lacks " + w + ": " + bar);
-  assert(!/nmap|Npcap|needs_setup/i.test(bar), "status bar still mentions nmap, Npcap, or needs_setup: " + bar);
+  for (const w of ["Helper ready", "Wi-Fi: HomeWifi", "home \u2713", "Offline mode"]) assert(bar.includes(w), "status bar lacks " + w + ": " + bar);
+  assert(!/nmap|Npcap|needs_setup|subnet|CIDR|\/24|adapter/i.test(bar), "status bar still mentions technical network words: " + bar);
+  assert(btn(ids.homenet, "Yes, I'm on my home network"), "one-click home confirm button");
+  assert(!/Confirm subnet|type the subnet|Detected adapter/i.test(txt(ids.homenet)), "old subnet typing UI is gone");
   const stg = find(ids.stages, (n) => n.className.startsWith("stage "));
   assert.strictEqual(stg.length, 6); assert.strictEqual(stg.filter((n) => n.className.includes("locked")).length, 5);
   assert(stg[1].attrs["aria-label"].includes("locked"), "stage aria-label");
@@ -63,13 +65,13 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
   // 2. with history: state chips replace starters; first-run hidden once acknowledged; light theme
   ({ sb, ids, root } = await load((S) => { S.history = [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }]; S.settings.first_run_ack = true; S.settings.theme = "light"; S.settings.text_scale = 1.0; }));
   assert(ids.firstrun.className.includes("hidden")); assert.strictEqual(root.attrs["data-theme"], "light"); assert.strictEqual(root.style.fontSize, "15px");
-  const chips = find(ids.chat, (n) => n.className === "chip").map(txt); assert.deepStrictEqual(chips, ["Check common ports (next step)"]);
+  const chips = find(ids.chat, (n) => n.className === "chip").map(txt); assert.deepStrictEqual(chips, ["Check common doors (next step)"]);
 
   // 3. findings: both buttons, details closed in plain mode, open in technical mode, explain posts
   ({ sb, ids } = await load((S) => { S.settings.first_run_ack = true; S.findings = [finding(), finding({ id: "f2", verifiable: false, title: "Other" })]; S.inventory = { devices: [] }; }));
-  assert(btn(ids.findings, "Explain more simply") && btn(ids.findings, "Verify this fix"));
+  assert(btn(ids.findings, "Explain more simply") && btn(ids.findings, "Check this fix"));
   let det = find(ids.findings, (n) => n.tag === "details")[0]; assert(!det.attrs.open && det.attrs.open !== "", "details closed in plain mode");
-  const verifyBtns = find(ids.findings, (n) => n.tag === "button" && txt(n) === "Verify this fix"); assert(!verifyBtns[0].disabled && verifyBtns[1].disabled, "non-verifiable finding has Verify disabled");
+  const verifyBtns = find(ids.findings, (n) => n.tag === "button" && txt(n) === "Check this fix"); assert(!verifyBtns[0].disabled && verifyBtns[1].disabled, "non-verifiable finding has Check this fix disabled");
   btn(ids.findings, "Explain more simply").onclick(); for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
   assert(/Simple words/.test(txt(ids.findings)), "explanation shown");
   ({ sb, ids } = await load((S) => { S.settings.first_run_ack = true; S.settings.plain_language = false; S.findings = [finding()]; S.inventory = { devices: [] }; }));
@@ -77,7 +79,7 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
 
   // 4. job card: estimate + Cancel; error card with Copy details; spotlight inputs
   ({ sb, ids } = await load((S) => { S.settings.first_run_ack = true; S.job = { status: "running", label: "Top-100 scan", elapsed_s: 10, estimate: { seconds: 120, basis: "your last scan" }, cancellable: true, elevated: false }; S.spotlight = [dev("192.168.1.31")]; }));
-  assert(/About/.test(txt(ids.job)) && /your last scan/.test(txt(ids.job)) && btn(ids.job, "Cancel scan"), "job card");
+  assert(/About/.test(txt(ids.job)) && /your last scan/.test(txt(ids.job)) && btn(ids.job, "Cancel look-around"), "job card");
   assert(find(ids.job, (n) => n.attrs && n.attrs.role === "progressbar").length === 1);
   assert(find(ids.spotlight, (n) => n.tag === "input").length === 1 && btn(ids.spotlight, "That's mine") && btn(ids.spotlight, "Not sure"), "spotlight");
   sb.fail({ message: "x", friendly: { code: "scan_failed", title: "The look around did not finish", message: "msg", next_step: "Press Next step and Approve again.", link: null, details: "code=scan_failed" } });

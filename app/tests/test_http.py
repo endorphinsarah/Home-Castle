@@ -119,9 +119,9 @@ def test_full_flow_over_http_and_policy_errors_are_400(server):
     b, srv = server
     H = {"X-HH-Token": TOKEN}
     st, _, out = call(srv, "POST", "/api/next", {}, headers=H)
-    assert st == 200 and json.loads(out)["proposal"] is None                         # subnet not confirmed yet
-    assert call(srv, "POST", "/api/subnet", {"index": 0, "typed": "10.0.0.0/8"}, headers=H)[0] == 400
-    assert call(srv, "POST", "/api/subnet", {"index": 0, "typed": "192.168.1.0/24"}, headers=H)[0] == 200
+    assert st == 200 and json.loads(out)["proposal"] is None                         # home network not confirmed yet
+    assert call(srv, "POST", "/api/home/confirm", {"index": 5}, headers=H)[0] == 400
+    assert call(srv, "POST", "/api/home/confirm", {"index": 0}, headers=H)[0] == 200
     st, _, out = call(srv, "POST", "/api/next", {}, headers=H)
     pid = json.loads(out)["proposal"]["id"]
     assert b.ex.calls == []
