@@ -49,15 +49,44 @@ DENY_PATH_FRAGMENTS = ("\\windows\\", "\\windows defender\\", "\\windows securit
 DENY_USERS = ("system", "local service", "network service", "window manager", "font driver host", "umfd-")
 
 # ---------- known heavy apps (listed only if running) ----------
-HEAVY_NAMES = {"obs64.exe": "OBS Studio", "obs32.exe": "OBS Studio", "discord.exe": "Discord", "chrome.exe": "Chrome", "msedge.exe": "Edge",
-               "firefox.exe": "Firefox", "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}
+HEAVY_NAMES = {"obs64.exe": "OBS Studio", "obs32.exe": "OBS Studio", "discord.exe": "Discord", "chrome.exe": "Google Chrome",
+               "msedge.exe": "Microsoft Edge", "firefox.exe": "Firefox", "brave.exe": "Brave", "opera.exe": "Opera",
+               "vivaldi.exe": "Vivaldi", "telegram.exe": "Telegram", "steam.exe": "Steam", "steamwebhelper.exe": "Steam"}
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
+APP_FAMILIES = {"obs64.exe": "obs", "obs32.exe": "obs", "steam.exe": "steam", "steamwebhelper.exe": "steam"}
 GAME_PATH_FRAGMENTS = ("\\steamapps\\common\\", "\\epic games\\", "\\gog galaxy\\games\\", "\\xboxgames\\", "\\riot games\\", "\\ubisoft game launcher\\games\\",
                        "\\ea games\\", "\\origin games\\")
 
 
 def _norm_path(p) -> str:
     return (p or "").replace("/", "\\").lower()
+
+
+def _proc_key(name: str | None, exe: str | None = None) -> str:
+    raw = (name or os.path.basename((exe or "").replace("/", "\\")) or "").strip().lower()
+    return raw
+
+
+def group_id_for(name: str | None, exe: str | None = None) -> str:
+    key = _proc_key(name, exe)
+    return APP_FAMILIES.get(key, key or "app")
+
+
+def friendly_app_name(name: str | None, exe: str | None = None) -> str:
+    """Human label for the close-apps card. Never includes .exe, PIDs, or internal tags."""
+    key = _proc_key(name, exe)
+    if key in HEAVY_NAMES:
+        return HEAVY_NAMES[key]
+    family = APP_FAMILIES.get(key)
+    if family == "obs":
+        return "OBS Studio"
+    if family == "steam":
+        return "Steam"
+    base = key[:-4] if key.endswith(".exe") else key
+    if not base:
+        base = os.path.splitext(os.path.basename(exe or "App"))[0]
+    base = (base or "App").replace("_", " ").replace("-", " ").strip()
+    return base[:1].upper() + base[1:] if base else "App"
 
 
 def is_denied(pid: int, name: str | None, exe: str | None, own: set[int], username: str | None = None) -> tuple[bool, str]:
@@ -203,6 +232,7 @@ class GpuFree:
         self._vram = vram or (lambda: (hardware.detect().get("best_gpu") or {}).get("vram_free_mb"))
         self.clock, self.ledger = clock, ledger or (lambda *a, **k: None)
         self._last: dict[int, dict] = {}
+        self._groups: dict[str, dict] = {}
         self._requested: dict[int, float] = {}
         self.vram_before = None
 
@@ -223,11 +253,38 @@ class GpuFree:
         if not kinds:
             return None
         if name in BROWSERS:
-            notes.append("Closing a browser can lose open tabs or unsent forms.")
+            notes.append("Closing a browser will close open tabs.")
         if "game" in kinds:
             notes.append("Games can lose unsaved progress.")
-        return {"pid": pid, "name": info.get("name"), "label": HEAVY_NAMES.get(name, info.get("name")), "exe": info.get("exe") or (gpu or {}).get("exe"),
-                "vram_mb": (gpu or {}).get("vram_mb"), "kinds": sorted(set(kinds)), "notes": notes}
+        exe = info.get("exe") or (gpu or {}).get("exe")
+        return {"pid": pid, "name": info.get("name"), "label": friendly_app_name(info.get("name"), exe),
+                "exe": exe, "vram_mb": (gpu or {}).get("vram_mb"), "kinds": sorted(set(kinds)), "notes": notes,
+                "group_id": group_id_for(info.get("name"), exe)}
+
+    def _group_items(self, items: dict[int, dict]) -> list[dict]:
+        grouped: dict[str, list[dict]] = {}
+        for it in items.values():
+            grouped.setdefault(it["group_id"], []).append(it)
+        out = []
+        for gid, members in grouped.items():
+            members.sort(key=lambda m: m["pid"])
+            notes = []
+            for m in members:
+                for n in m["notes"]:
+                    if n not in notes:
+                        notes.append(n)
+            pids = [m["pid"] for m in members]
+            vram_vals = [m["vram_mb"] for m in members if m.get("vram_mb") is not None]
+            out.append({
+                "id": gid,
+                "pid": pids[0],
+                "pids": pids,
+                "label": members[0]["label"],
+                "notes": notes,
+                "vram_mb": sum(vram_vals) if vram_vals else None,
+            })
+        out.sort(key=lambda i: (-(i["vram_mb"] or 0), i["label"].lower()))
+        return out
 
     def scan(self) -> dict:
         self.vram_before = self._vram()
@@ -243,54 +300,123 @@ class GpuFree:
                 if it:
                     items[pid] = it
         self._last = items
-        return {"vram_free_mb": self.vram_before, "items": sorted(items.values(), key=lambda i: -(i["vram_mb"] or 0))}
+        grouped = self._group_items(items)
+        self._groups = {g["id"]: g for g in grouped}
+        try:
+            import diaglog
+            diaglog.log("INFO", "gpu_scan",
+                        raw=[{"pid": it["pid"], "name": it.get("name"), "exe": it.get("exe"), "kinds": it.get("kinds"),
+                              "vram_mb": it.get("vram_mb"), "group_id": it.get("group_id")} for it in items.values()],
+                        groups=[{"id": g["id"], "label": g["label"], "pids": g["pids"]} for g in grouped])
+        except Exception:
+            pass
+        return {"vram_free_mb": self.vram_before, "items": grouped}
+
+    def _expand_pids(self, pids: list[int]) -> list[int]:
+        wanted, seen = [], set()
+        for pid in pids:
+            pid = int(pid)
+            group = next((g for g in getattr(self, "_groups", {}).values() if pid in g["pids"] or pid == g["pid"]), None)
+            targets = list(group["pids"]) if group else [pid]
+            for p in targets:
+                if p not in seen:
+                    seen.add(p)
+                    wanted.append(p)
+        return wanted
 
     def _current(self, pid: int) -> tuple[dict | None, str]:
         """Re-validate a PID from the last scan against the denylist right now."""
         if pid not in self._last:
-            return None, "not in the last scan"
+            return None, "Look for heavy apps again first."
         cur = next((p for p in self._procs() if p["pid"] == pid), None)
         if cur is None:
             return None, "already closed"
         denied, why = is_denied(pid, cur.get("name"), cur.get("exe"), self._own(), cur.get("username"))
         if denied:
-            return None, "protected: " + why
+            return None, "This app is protected and was left open."
         if (cur.get("name") or "").lower() != (self._last[pid]["name"] or "").lower():
-            return None, "the process changed since the scan; scan again"
+            return None, "That app changed. Look for heavy apps again."
         return cur, ""
 
     def close_selected(self, pids: list[int]) -> list[dict]:
         res = []
-        for pid in pids:
+        seen_groups = set()
+        for pid in self._expand_pids(pids):
+            group = next((g for g in getattr(self, "_groups", {}).values() if pid in g["pids"]), None)
+            gid = (group or {}).get("id")
             cur, why = self._current(int(pid))
             if cur is None:
-                res.append({"pid": pid, "status": "refused" if why != "already closed" else "gone", "detail": why})
+                status = "refused" if why != "already closed" else "gone"
+                if gid and gid in seen_groups:
+                    continue
+                if gid:
+                    seen_groups.add(gid)
+                res.append({"pid": pid, "id": gid, "label": (group or {}).get("label"), "pids": (group or {}).get("pids") or [pid],
+                            "status": status, "detail": why})
                 self.ledger("gpu_close_refused", pid=pid, why=why)
+                try:
+                    import diaglog
+                    diaglog.log("INFO", "gpu_close_refused", pid=pid, group_id=gid, why=why)
+                except Exception:
+                    pass
                 continue
             n = self._closer(int(pid))
             self._requested[int(pid)] = self.clock()
-            res.append({"pid": pid, "status": "close_requested" if n else "no_window", "detail": f"asked {n} window(s) to close" if n else "no window to ask; force close is possible after 10 s"})
             self.ledger("gpu_close_requested", pid=pid, name=cur.get("name"), windows=n)
+            try:
+                import diaglog
+                diaglog.log("INFO", "gpu_close_requested", pid=pid, name=cur.get("name"), group_id=gid, windows=n)
+            except Exception:
+                pass
+            if gid and gid in seen_groups:
+                # Keep one user-facing result per app; later PIDs still get closed above.
+                prev = next(r for r in res if r.get("id") == gid)
+                if n:
+                    prev["status"] = "close_requested"
+                    prev["detail"] = "asked to close"
+                continue
+            if gid:
+                seen_groups.add(gid)
+            res.append({"pid": (group or {}).get("pid") or pid, "id": gid, "label": (group or {}).get("label"),
+                        "pids": (group or {}).get("pids") or [pid],
+                        "status": "close_requested" if n else "no_window",
+                        "detail": "asked to close" if n else "did not close yet; you can force close after 10 seconds"})
         return res
 
     def force_close(self, pid: int, confirm_unsaved: bool) -> dict:
         pid = int(pid)
+        group = next((g for g in getattr(self, "_groups", {}).values() if pid in g["pids"] or pid == g.get("pid")), None)
+        targets = list((group or {}).get("pids") or [pid])
         if not confirm_unsaved:
             return {"pid": pid, "status": "refused", "detail": "Confirm that unsaved work in this app will be lost."}
-        t = self._requested.get(pid)
-        if t is None:
+        times = [self._requested[p] for p in targets if p in self._requested]
+        if not times:
             return {"pid": pid, "status": "refused", "detail": "Ask it to close normally first."}
-        wait = FORCE_AFTER_S - (self.clock() - t)
+        wait = FORCE_AFTER_S - (self.clock() - min(times))
         if wait > 0:
             return {"pid": pid, "status": "refused", "detail": f"Wait {int(wait) + 1} more seconds for it to close on its own."}
-        if not self._alive(pid):
+        killed = []
+        last_why = "already closed"
+        for p in targets:
+            if not self._alive(p):
+                continue
+            cur, why = self._current(p)
+            if cur is None:
+                last_why = why
+                continue
+            self._killer(p)
+            killed.append(p)
+            self.ledger("gpu_force_closed", pid=p, name=cur.get("name"), group_id=(group or {}).get("id"))
+            try:
+                import diaglog
+                diaglog.log("INFO", "gpu_force_closed", pid=p, name=cur.get("name"), group_id=(group or {}).get("id"))
+            except Exception:
+                pass
+        if killed:
+            return {"pid": pid, "pids": killed, "status": "force_closed", "detail": "ended"}
+        if all(not self._alive(p) for p in targets):
             return {"pid": pid, "status": "gone", "detail": "already closed"}
-        cur, why = self._current(pid)
-        if cur is None:
-            return {"pid": pid, "status": "refused", "detail": why}
-        self._killer(pid)
-        self.ledger("gpu_force_closed", pid=pid, name=cur.get("name"))
-        return {"pid": pid, "status": "force_closed", "detail": "ended"}
+        return {"pid": pid, "status": "refused", "detail": last_why}
 
     def vram_now(self):
         return {"before_mb": self.vram_before, "after_mb": self._vram()}

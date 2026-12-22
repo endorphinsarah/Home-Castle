@@ -60,7 +60,7 @@ def test_download_checksum_mismatch_not_installed_and_match_installed(tmp_path):
     data = b"model-bytes" * 1000
     good = hashlib.sha256(data).hexdigest()
     opener = lambda req, timeout=0: Resp(data)
-    with pytest.raises(llm.LLMError, match="mismatch"):
+    with pytest.raises(llm.LLMError, match="safety check"):
         llm.ensure_model({"url": "https://huggingface.co/a/b.gguf", "file": "m.gguf", "sha256": "0" * 64}, tmp_path, opener=opener)
     assert not (tmp_path / "m.gguf").exists()
     p = llm.ensure_model({"url": "https://huggingface.co/a/b.gguf", "file": "m.gguf", "sha256": good, "size_bytes": len(data)}, tmp_path, opener=opener)

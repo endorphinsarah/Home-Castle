@@ -8,10 +8,10 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## Your try-out, in order
 
-1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.5/HomeCastle-Setup-0.1.5.exe)
+1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.6/HomeCastle-Setup-0.1.6.exe)
 2. 🖱️ Double-click Home Castle
 3. 📖 Read the welcome card and click **Got it**
-4. 💻 Glance at the computer check (graphics card and memory)
+4. 💻 Glance at the helper setup card
 5. 🎭 Turn on practice mode, so nothing large is downloaded
 6. 🏡 Confirm this is your home Wi-Fi
 7. ✅ Press **Approve** to look for devices
@@ -27,11 +27,11 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## 1. Download and install Home Castle
 
-1. Download [HomeCastle-Setup-0.1.5.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.5/HomeCastle-Setup-0.1.5.exe).
+1. Download [HomeCastle-Setup-0.1.6.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.6/HomeCastle-Setup-0.1.6.exe).
 2. Double-click the file to install Home Castle. Setup installs with no extra wizard clicks and then opens Home Castle.
 3. If Windows shows a blue warning, click **More info**, then **Run anyway**. This early test build is not signed yet.
 
-If you would rather not install, download the portable zip [HomeCastle-0.1.5-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.5/HomeCastle-0.1.5-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
+If you would rather not install, download the portable zip [HomeCastle-0.1.6-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.6/HomeCastle-0.1.6-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
 
 You can also open the [releases page](https://github.com/endorphinsarah/Home-Castle/releases) and pick the same files there.
 
@@ -50,16 +50,16 @@ If no window appears:
 - The app may open your browser instead. That is still a useful test. The address should start with `127.0.0.1`, which means "this computer only."
 - Opening it a second time should say Home Castle is already open.
 
-## 3. Read the computer check
+## 3. Read the helper setup card
 
 On the **AI helper setup** card, before you click anything else, look for:
 
-- Your graphics card name, and about how much graphics memory it has. On the test PC we hope to see the RTX 3070 Ti and about 8 GB.
-- How much regular memory (RAM) the PC has. Write that number down. It is what the app uses to suggest a helper that fits.
-- Free disk space.
-- A recommended helper, how big it is, and a one-sentence reason. Nothing downloads just because this card is showing.
+- A short sentence about whether this computer can run the helper, and whether it will be a little slower.
+- The download size in plain GB, such as **17.6 GB download**.
+- No graphics-card numbers, memory jargon, or model code names on the main card. Those stay under **Technical details**, which starts closed.
+- Nothing downloads just because this card is showing.
 
-If it says no graphics card was found, or the memory looks like only 4 GB, write that down. You can still use practice mode.
+If it says the computer needs more storage or memory, write that sentence down. You can still use practice mode.
 
 ## 4. Practice mode first
 
@@ -74,8 +74,8 @@ If you already have that program and you want to try a real helper after practic
 
 1. Close Home Castle and open it again.
 2. Click **Accept and continue** on the recommendation. That only saves the choice.
-3. An Approve card appears with the file name and size. Press **Decline** if you do not want a large download today. Press **Approve** only if you have the time and the disk space.
-4. On an 8 GB graphics card the suggested file will not fit entirely in graphics memory. Part of it uses regular memory, and it may be slow or may not start. Write down the exact message. You can come back to practice mode without deleting anything.
+3. An Approve card appears with the download size. Press **Decline** if you do not want a large download today. Press **Approve** only if you have the time and the storage space.
+4. On some computers the helper will say it may run a little slower. Write down the exact sentence. You can come back to practice mode without deleting anything.
 
 ## 5. Confirm your home network
 
@@ -127,7 +127,7 @@ Send:
 
 1. What you clicked, in order, and the exact sentence on screen. A photo is enough.
 2. Whether you used practice mode, or the words under AI helper setup if something went wrong.
-3. The graphics card and memory line from the AI helper setup card.
+3. The sentences on the AI helper setup card, including the download size.
 4. Whether the Approve card said **Look around my home network**.
 5. The hidden report, if a look finished.
 6. `feedback.md` from the visit folder.

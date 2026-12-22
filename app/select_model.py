@@ -8,6 +8,9 @@ Rules
      usable RAM = total RAM - 6 GiB reserved for Windows and the app.
   4. No usable GPU: same as 3 with VRAM = 0 (CPU only, slow).
   5. Every candidate must also fit on disk (file_size + 2 GiB headroom) or it is skipped with a warning.
+
+User-facing reason/hint/warning strings stay in plain English. Technical fit details belong in the
+debug block, which callers write to app.log.
 """
 from __future__ import annotations
 
@@ -18,14 +21,47 @@ GiB, MiB = 2**30, 2**20
 RAM_RESERVE = 6 * GiB
 DISK_HEADROOM = 2 * GiB
 
+PLAIN_FAST = "Your computer is ready to run your helper smoothly."
+PLAIN_SLOWER = "Your computer can run your helper, though it will run a little slower than usual right now."
+PLAIN_SLOWER_HINT = "Closing heavy apps or games can speed it up."
+PLAIN_CPU = "Your computer can run your helper, though replies will be slower."
+PLAIN_DISK = "Your computer needs a bit more free storage space to download the helper."
+PLAIN_MEMORY = "This computer needs a bit more free memory to run a helper. You can still use Practice offline."
+PLAIN_TOO_BIG = "This helper is too large for this computer. Pick a smaller one, or use Practice offline."
+PLAIN_CHOSE = "You chose this helper."
+
 
 def load_manifest(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def _view(m: dict) -> dict:
+    size_gb = round(m["file_size_bytes"] / 1e9, 1)
     return {"id": m["id"], "file": m["file"], "quant": m["quant"], "family": m["family"], "size_bytes": m["file_size_bytes"],
-            "size_gb": round(m["file_size_bytes"] / 1e9, 1), "min_vram_mb": m["min_vram_mb"]}
+            "size_gb": size_gb, "min_vram_mb": m["min_vram_mb"], "label": f"{size_gb} GB helper",
+            "download_label": f"{size_gb} GB download"}
+
+
+def _plain_for(mode: str | None) -> tuple[str, str]:
+    if mode == "full_gpu":
+        return PLAIN_FAST, ""
+    if mode == "partial_offload":
+        return PLAIN_SLOWER, PLAIN_SLOWER_HINT
+    if mode == "cpu_only":
+        return PLAIN_CPU, ""
+    if mode == "too_big":
+        return PLAIN_TOO_BIG, ""
+    return PLAIN_MEMORY, ""
+
+
+def _speed_for(mode: str | None) -> str:
+    if mode == "full_gpu":
+        return "fast"
+    if mode == "partial_offload":
+        return "slower"
+    if mode == "cpu_only":
+        return "slow"
+    return "blocked"
 
 
 def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free_disk_bytes: int | None,
@@ -34,6 +70,7 @@ def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free
     models = [m for m in manifest["models"] if not family or m["family"] == family]
     by_id = {m["id"]: m for m in manifest["models"]}
     warnings: list[str] = []
+    skipped_disk: list[str] = []
     vram = 0
     if best_gpu:
         free_mb = best_gpu.get("vram_free_mb")
@@ -52,13 +89,35 @@ def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free
         return None
 
     cands = []
+    memory_fits = []
     for m in models:
-        if not disk_ok(m):
-            warnings.append(f"{m['id']} skipped: not enough free disk ({m['file_size_bytes'] / 1e9:.1f} GB + 2 GiB needed).")
-            continue
         mode = classify(m)
         if mode:
+            memory_fits.append(m)
+        if not disk_ok(m):
+            skipped_disk.append(m["id"])
+            continue
+        if mode:
             cands.append((m, mode))
+
+    def debug_block(pick, mode, technical_reason):
+        pick = pick or {}
+        gpu = best_gpu or {}
+        return {
+            "gpu": gpu.get("name"),
+            "vram_total_mb": gpu.get("vram_total_mb"),
+            "vram_free_mb": gpu.get("vram_free_mb"),
+            "vram_budget_bytes": vram,
+            "ram_total_mb": ram_total_mb,
+            "ram_usable_bytes": ram_usable,
+            "free_disk_bytes": free_disk_bytes,
+            "pick_id": pick.get("id"),
+            "quant": pick.get("quant"),
+            "size_bytes": pick.get("size_bytes"),
+            "mode": mode,
+            "skipped_disk": skipped_disk,
+            "technical_reason": technical_reason,
+        }
 
     if override_id:
         m = by_id.get(override_id)
@@ -66,34 +125,49 @@ def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free
             raise ValueError(f"Unknown model id '{override_id}'.")
         mode = classify(m)
         if mode is None:
-            warnings.append("This choice does not fit this PC's graphics memory plus regular memory; it will likely fail or run very slowly.")
+            warnings.append(PLAIN_TOO_BIG)
         if not disk_ok(m):
-            warnings.append("Override does not fit on disk.")
-        return {"pick": _view(m), "mode": mode or "too_big", "reason": "You chose this model.", "warnings": warnings,
-                "alternatives": [_view(c[0]) for c in cands if c[0]["id"] != m["id"]][:5], "override": True}
+            warnings.append(PLAIN_DISK)
+        view = _view(m)
+        reason, hint = _plain_for(mode or "too_big")
+        if mode is None:
+            reason = PLAIN_TOO_BIG
+        technical = (f"override id={m['id']} quant={m['quant']} mode={mode or 'too_big'} "
+                     f"vram_budget={vram} ram_usable={ram_usable} disk={free_disk_bytes}")
+        return {"pick": view, "mode": mode or "too_big", "reason": reason, "hint": hint, "warnings": warnings,
+                "download_label": view["download_label"], "speed": _speed_for(mode),
+                "alternatives": [_view(c[0]) for c in cands if c[0]["id"] != m["id"]][:5], "override": True,
+                "debug": debug_block(view, mode or "too_big", technical)}
 
     full = [c for c in cands if c[1] == "full_gpu"]
     if full:
         m, mode = max(full, key=lambda c: c[0]["file_size_bytes"])
-        reason = f"Largest helper that fits entirely in free graphics memory ({vram / GiB:.1f} GB free)."
+        technical = (f"full_gpu pick={m['id']} quant={m['quant']} size={m['file_size_bytes']} "
+                     f"need={m['file_size_bytes'] + overhead} vram_budget={vram}")
     else:
         pref = manifest.get("partial_offload_preference", [])
         order = {mid: i for i, mid in enumerate(pref)}
         offl = [c for c in cands if c[1] in ("partial_offload", "cpu_only") and c[0]["id"] in order]
         if not offl:
-            return {"pick": None, "mode": "none", "reason": "No listed AI helper fits this PC's memory and disk. Use Practice offline, or add a smaller helper.",
-                    "warnings": warnings, "alternatives": [], "override": False}
+            disk_blocked = bool(memory_fits) and all(not disk_ok(m) for m in memory_fits)
+            reason = PLAIN_DISK if disk_blocked else PLAIN_MEMORY
+            technical = (f"no pick; memory_fits={[m['id'] for m in memory_fits]} skipped_disk={skipped_disk} "
+                         f"vram_budget={vram} ram_usable={ram_usable} disk={free_disk_bytes}")
+            return {"pick": None, "mode": "none", "reason": reason, "hint": "", "warnings": warnings,
+                    "download_label": "", "speed": "blocked", "alternatives": [], "override": False,
+                    "debug": debug_block(None, "none", technical)}
         m, mode = min(offl, key=lambda c: order[c[0]["id"]])
-        if mode == "partial_offload":
-            reason = (f"No listed helper fits fully in {vram / GiB:.1f} GB of free graphics memory. This one is the preferred helper that still fits when part of it "
-                      "uses regular memory. It will be slower.")
-        else:
-            reason = "No usable graphics card found. This runs from regular memory, so expect it to be slow."
+        technical = (f"{mode} pick={m['id']} quant={m['quant']} size={m['file_size_bytes']} "
+                     f"need={m['file_size_bytes'] + overhead} vram_budget={vram} ram_usable={ram_usable}")
+    view = _view(m)
+    reason, hint = _plain_for(mode)
     alts = [_view(c[0]) for c in cands if c[0]["id"] != m["id"]]
     alts.sort(key=lambda a: a["size_bytes"])
-    return {"pick": _view(m), "mode": mode, "reason": reason, "warnings": warnings, "alternatives": alts[:6], "override": False,
+    return {"pick": view, "mode": mode, "reason": reason, "hint": hint, "warnings": warnings,
+            "download_label": view["download_label"], "speed": _speed_for(mode), "alternatives": alts[:6], "override": False,
             "llama_server_extra_args": ["--cpu-moe"] if mode in ("partial_offload", "cpu_only") else [],
-            "gpu": (best_gpu or {}).get("name")}
+            "gpu": (best_gpu or {}).get("name"),
+            "debug": debug_block(view, mode, technical)}
 
 
 if __name__ == "__main__":

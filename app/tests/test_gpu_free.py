@@ -111,10 +111,13 @@ def test_scan_lists_only_non_protected_gpu_or_heavy_apps():
     pids = {i["pid"] for i in out["items"]}
     assert pids == {102, 103, 104, 105, 108}
     assert not pids & {100, 101, 106, 107, 109, 4242}
-    kinds = {i["pid"]: i["kinds"] for i in out["items"]}
-    assert "game" in kinds[105] and "known_heavy" in kinds[102] and "gpu_compute" in kinds[108]
+    labels = {i["pid"]: i["label"] for i in out["items"]}
+    assert labels[102] == "OBS Studio" and labels[104] == "Google Chrome" and labels[108] == "Blender"
+    assert all(".exe" not in i["label"].lower() and "pid" not in i["label"].lower() for i in out["items"])
+    assert all("kinds" not in i for i in out["items"])
     assert out["items"][0]["pid"] == 108                                   # biggest VRAM first
-    assert any("tabs" in n for n in next(i for i in out["items"] if i["pid"] == 104)["notes"])
+    chrome = next(i for i in out["items"] if i["pid"] == 104)
+    assert chrome["notes"] == ["Closing a browser will close open tabs."]
 
 
 def test_close_refuses_denied_and_unscanned_pids_even_if_client_asks():
@@ -198,3 +201,31 @@ def test_parsers():
 
 def test_real_own_pids_includes_this_process():
     assert os.getpid() in gf.own_pids()
+
+
+def test_twenty_brave_processes_collapse_to_one_row_and_close_together():
+    brave = [{"pid": 800 + i, "name": "brave.exe", "exe": r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+              "username": "PC\\s"} for i in range(20)]
+    telegram = {"pid": 19916, "name": "Telegram.exe", "exe": r"C:\Users\s\AppData\Roaming\Telegram Desktop\Telegram.exe", "username": "PC\\s"}
+    procs = brave + [telegram]
+    gpu = {19916: {"name": "Telegram.exe", "exe": telegram["exe"], "vram_mb": 80, "kind": "gpu_compute"}}
+    closed = []
+
+    def closer(pid):
+        closed.append(pid)
+        return 1
+
+    g = gf.GpuFree(gpu_procs=lambda: dict(gpu), procs=lambda: list(procs), own=lambda: OWN, closer=closer,
+                   killer=lambda pid: None, alive=lambda p: True, vram=lambda: 1000, clock=lambda: 1000.0)
+    out = g.scan()
+    labels = [i["label"] for i in out["items"]]
+    assert labels.count("Brave") == 1 and labels.count("Telegram") == 1
+    assert len(out["items"]) == 2
+    brave_row = next(i for i in out["items"] if i["label"] == "Brave")
+    assert len(brave_row["pids"]) == 20
+    assert brave_row["notes"] == ["Closing a browser will close open tabs."]
+    blob = " ".join(i["label"] + " " + " ".join(i["notes"]) for i in out["items"]).lower()
+    assert "pid" not in blob and "known_heavy" not in blob and "gpu_compute" not in blob and ".exe" not in blob
+    res = g.close_selected([brave_row["pid"]])
+    assert len(res) == 1 and res[0]["label"] == "Brave" and res[0]["status"] == "close_requested"
+    assert sorted(closed) == sorted(brave_row["pids"])

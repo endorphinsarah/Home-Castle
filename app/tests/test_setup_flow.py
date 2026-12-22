@@ -61,7 +61,7 @@ def test_download_restarts_if_server_ignores_range(tmp_path):
 
 def test_download_refuses_when_disk_too_small_before_any_request(tmp_path):
     log = []
-    with pytest.raises(llmmod.LLMError, match="Not enough free disk"):
+    with pytest.raises(llmmod.LLMError, match="free storage space"):
         llmmod.ensure_model(cfgd("a" * 64, 5 * 10**9), tmp_path, opener=make_opener(b"x", log), free_bytes=6 * 10**9)
     assert log == []
 
@@ -93,7 +93,11 @@ def test_fresh_install_needs_setup_and_plan_recommends_for_8gb(mgr):
     assert mgr.state == "needs_setup" and mgr.download_info() is None
     p = mgr.plan()
     assert p["selection"]["pick"]["id"] == "inkling-cyber-iq4-nl" and p["selection"]["mode"] == "partial_offload"
+    assert p["selection"]["reason"] == "Your computer can run your helper, though it will run a little slower than usual right now."
+    assert p["selection"]["download_label"] == "17.6 GB download"
+    assert "MoE" not in p["selection"]["reason"] and "GiB" not in p["selection"]["reason"]
     assert p["hardware"]["best_gpu"]["name"] == "RTX 3070 Ti" and len(p["all_models"]) == 10
+    assert p["selection"]["debug"]["quant"] == "IQ4_NL"
 
 
 def test_choice_persists_and_missing_file_offers_gated_download(mgr, tmp_path):
@@ -166,13 +170,16 @@ def test_setup_plan_endpoint(srv):
     st, _, out = call(s, "POST", "/api/setup/plan", {}, H)
     j = json.loads(out)
     assert st == 200 and j["selection"]["pick"]["id"] == "inkling-cyber-iq4-nl"
+    assert j["selection"]["reason"].startswith("Your computer can run your helper")
+    assert j["selection"]["download_label"] == "17.6 GB download"
 
 
 def test_accept_creates_pending_download_card_and_downloads_nothing_until_approve(srv):
     b, s, downloads = srv
     st, _, out = call(s, "POST", "/api/setup/accept", {"model_id": "inkling-cyber-iq4-nl"}, H)
     j = json.loads(out)
-    assert st == 200 and j["proposal"]["action"] == "download_model" and "huggingface.co" in j["proposal"]["command"] and "fingerprint" in j["proposal"]["command"]
+    assert st == 200 and j["proposal"]["action"] == "download_model" and "17.6 GB" in j["proposal"]["plain"]
+    assert "huggingface.co" not in j["proposal"]["plain"] and "fingerprint" not in j["proposal"]["plain"]
     time.sleep(0.2)
     assert downloads == []                                   # nothing happened without the click
     b.approve(j["proposal"]["id"])

@@ -20,18 +20,30 @@ BANNED = (
     "gguf",
     "vram",
     "allowlist",
+    "moe",
+    "gib",
+    "mib",
+    "partial offload",
+    "full-gpu",
+    "system ram",
+    "iq4_nl",
+    "iq4_",
+    "q4_",
+    "q5_",
+    "q6_",
+    "q8_",
+    "or override",
+    "offload",
+    "quant",
+    "weights",
+    "tokens/sec",
+    "context window",
+    "known_heavy",
+    "gpu_compute",
+    "pid ",
 )
 # Extra grandma-test tokens that must not appear in displayed copy.
-ALSO_BANNED_IN_UI_STRINGS = (
-    "rfc1918",
-    "quant",
-    "gguf",
-    "vram",
-    "allowlist",
-    "needs_setup",
-    "nmap",
-    "npcap",
-)
+ALSO_BANNED_IN_UI_STRINGS = BANNED
 
 
 def _read(path: Path) -> str:
@@ -61,6 +73,22 @@ def _js_user_strings(src: str) -> str:
     return "\n".join(parts)
 
 
+def _user_selection_copy(sel: dict) -> str:
+    pick = sel.get("pick") or {}
+    bits = [
+        sel.get("reason") or "",
+        sel.get("hint") or "",
+        sel.get("download_label") or "",
+        pick.get("label") or "",
+        pick.get("download_label") or "",
+        " ".join(sel.get("warnings") or []),
+    ]
+    for alt in sel.get("alternatives") or []:
+        bits.append(alt.get("label") or "")
+        bits.append(alt.get("download_label") or "")
+    return "\n".join(bits)
+
+
 def test_ui_files_have_no_banned_technical_tokens():
     html = _read(UI / "index.html")
     css = _read(UI / "style.css")
@@ -68,6 +96,9 @@ def test_ui_files_have_no_banned_technical_tokens():
     blob = html + "\n" + css + "\n" + js
     hits = _banned_hits(blob)
     assert hits == [], f"user-facing UI still contains {hits}"
+    assert "Technical details" in _read(UI / "app.js")
+    assert "GB download" in _read(UI / "app.js")
+    assert "Graphics card:" in _js_user_strings(_read(UI / "app.js"))
 
 
 def test_backend_user_facing_copy_has_no_banned_tokens(make):
@@ -82,9 +113,11 @@ def test_backend_user_facing_copy_has_no_banned_tokens(make):
         json.dumps(state["starter_chips"]),
         json.dumps(state["llm"]),
         json.dumps({"label": status["network"].get("label"), "connections": status["network"].get("connections"),
-                    "plain": status["network"]["home"].get("plain"), "offline": status["offline"]}),
+                    "plain": status["network"]["home"].get("plain"), "offline": status["offline"],
+                    "model": {"label": status["model"].get("label")}}),
         json.dumps(b.selfcheck()["rows"]),
         json.dumps(b.selfcheck()["summary"]),
+        json.dumps([p.get("plain") for p in state.get("pending") or []]),
     ]
     from errors import CATALOG
     for entry in CATALOG.values():
@@ -93,6 +126,35 @@ def test_backend_user_facing_copy_has_no_banned_tokens(make):
     user_bits.append(json.dumps(chips.STARTER))
     user_bits.append(json.dumps(chips.suggest({"has_subnet": False})))
     user_bits.append(json.dumps(chips.suggest({"has_subnet": True, "done": ["inventory_discovery"]})))
+    import select_model as sm
+    manifest = sm.load_manifest(APP / "models_manifest.json")
+    samples = [
+        sm.select(manifest, {"index": 0, "name": "NVIDIA GeForce RTX 3070 Ti", "vram_total_mb": 8192, "vram_free_mb": 1600}, 32768, 3749 * 10**9),
+        sm.select(manifest, {"index": 0, "name": "Test GPU", "vram_total_mb": 24576, "vram_free_mb": 23000}, 32768, 500 * 10**9),
+        sm.select(manifest, None, 65536, 500 * 10**9),
+        sm.select(manifest, {"index": 0, "name": "Test GPU", "vram_total_mb": 6144, "vram_free_mb": 5500}, 8192, 500 * 10**9),
+        sm.select(manifest, {"index": 0, "name": "Test GPU", "vram_total_mb": 8192, "vram_free_mb": 7311}, 32768, 5 * 10**9),
+        sm.select(manifest, {"index": 0, "name": "Test GPU", "vram_total_mb": 8192, "vram_free_mb": 7311}, 16384, 500 * 10**9,
+                  override_id="qwen4-cyber-q6-k"),
+    ]
+    for sel in samples:
+        user_bits.append(_user_selection_copy(sel))
+        for m in manifest["models"]:
+            view = sm._view(m)
+            user_bits.append(view["label"] + " " + view["download_label"])
+    user_bits.append("Closing a browser will close open tabs.")
+    user_bits.append("Games can lose unsaved progress.")
+    user_bits.append("Close other apps (optional)")
+    user_bits.append("Closing other apps can help your helper run faster. Only apps you pick will close. Windows and security software are never touched.")
+    user_bits.append("Brave")
+    user_bits.append("Telegram")
+    user_bits.append("Google Chrome")
+    user_bits.append("Microsoft Edge")
+    user_bits.append("Look for heavy apps again first.")
+    user_bits.append("This app is protected and was left open.")
+    user_bits.append("That app changed. Look for heavy apps again.")
+    user_bits.append("asked to close")
+    user_bits.append("did not close yet; you can force close after 10 seconds")
     blob = "\n".join(user_bits)
     hits = _banned_hits(blob)
     assert hits == [], f"backend user-facing copy still contains {hits}: {blob[:500]}"
@@ -100,6 +162,10 @@ def test_backend_user_facing_copy_has_no_banned_tokens(make):
     labels = " ".join(c["label"] for c in b.home_connections())
     assert labels == "Wi-Fi: HomeWifi"
     assert _banned_hits(labels) == []
+    slow = samples[0]
+    assert slow["reason"] == sm.PLAIN_SLOWER
+    assert slow["hint"] == sm.PLAIN_SLOWER_HINT
+    assert slow["download_label"].endswith("GB download")
 
 
 def test_one_click_confirm_pins_and_blocks_a_different_network(make):

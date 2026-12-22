@@ -436,11 +436,11 @@ bindClick("lnkSettings", () => openOverlay("settings"));
 hhLog("handlers_bound", "ok");
 
 
-// ---------- Model setup card (installer-first): recommendation + accept/override. Accepting only queues the gated download card. ----------
+// ---------- Model setup card (installer-first): recommendation + optional picker. Accepting only queues the gated download card. ----------
 let plan = null, planFor = "", planBusy = false, selModel = null, modelKey = "";
 async function loadPlan() {
   if (planBusy) return; planBusy = true;
-  try { plan = await api("/api/setup/plan", {}); } catch (e) { plan = { error: e.message }; }
+  try { plan = await api("/api/setup/plan", {}); } catch (e) { plan = { error: (e.friendly && e.friendly.message) || "Could not check this computer yet." }; }
   planBusy = false; modelKey = ""; renderModelCard();
 }
 function renderSetup() {
@@ -481,28 +481,29 @@ function renderModelCard() {
     return;
   }
   if (!plan) { card.append(el("div", { class: "mut" }, "Checking this computer...")); return; }
-  if (plan.error) { card.append(el("div", { class: "bad" }, plan.error)); return; }
+  if (plan.error) { card.append(el("div", { class: "bad" }, plan.error)); card.append(el("div", { class: "row" }, practiceButton())); return; }
   if (!plan.hardware || !plan.selection) { card.append(el("div", { class: "mut" }, "Computer details are not available yet.")); return; }
   const hw = plan.hardware, g = hw.best_gpu, sel = plan.selection;
-  card.append(el("div", null, g ? "Graphics card: " + g.name + " - " + (g.vram_total_mb / 1024).toFixed(1) + " GB" + (g.vram_free_mb != null ? " (" + (g.vram_free_mb / 1024).toFixed(1) + " GB free)" : " (free memory unknown)") : "Graphics card: none detected"));
-  card.append(el("div", null, "Memory: " + (hw.ram.total_mb ? (hw.ram.total_mb / 1024).toFixed(0) + " GB" : "unknown") + "   Free disk: " + hw.free_disk_gb + " GB"));
-  if (!sel.pick) { card.append(el("div", { class: "warn" }, sel.reason)); }
-  else {
-    card.append(el("div", { class: "mut" }, "Recommended:"));
-    card.append(el("div", null, sel.pick.family + " - " + sel.pick.size_gb + " GB"));
-    card.append(el("div", { class: "mut" }, sel.reason));
-  }
+  card.append(el("div", { class: sel.speed === "fast" ? "ok" : "warn" }, sel.reason || "Checking this computer..."));
+  if (sel.hint) card.append(el("div", { class: "mut" }, sel.hint));
+  if (sel.pick) card.append(el("div", null, sel.download_label || (sel.pick.size_gb + " GB download")));
   (sel.warnings || []).forEach((w) => card.append(el("div", { class: "warn" }, w)));
-  const dd = el("select", { id: "modelpick" });
-  dd.append(el("option", { value: "" }, sel.pick ? "Use the recommendation" : "Choose a helper..."));
-  plan.all_models.forEach((m) => dd.append(el("option", { value: m.id }, m.family + " - " + m.size_gb + " GB")));
+  const dd = el("select", { id: "modelpick", "aria-label": "Choose a different helper" });
+  dd.append(el("option", { value: "" }, sel.pick ? "Use the suggested helper" : "Choose a helper..."));
+  (plan.all_models || []).forEach((m) => dd.append(el("option", { value: m.id }, m.label || (m.size_gb + " GB helper"))));
   if (selModel) dd.value = selModel;
   dd.onchange = () => { selModel = dd.value || null; };
-  card.append(el("div", { class: "mut" }, "Or pick another:")); card.append(dd);
+  const details = el("details", { class: "tech" }, el("summary", null, "Technical details"));
+  details.append(el("div", { class: "mut" }, g ? "Graphics card: " + g.name : "Graphics card: none detected"));
+  details.append(el("div", { class: "mut" }, "Memory: " + (hw.ram && hw.ram.total_mb ? (hw.ram.total_mb / 1024).toFixed(0) + " GB" : "unknown")));
+  details.append(el("div", { class: "mut" }, "Free storage: " + (hw.free_disk_gb != null ? hw.free_disk_gb + " GB" : "unknown")));
+  details.append(el("div", { class: "mut" }, "Choose a different helper"));
+  details.append(dd);
+  card.append(details);
   const queued = s.pending.some((p) => p.action === "download_model");
   card.append(el("div", { class: "row" }, el("button", { disabled: queued ? "disabled" : null, onclick: async () => {
     const id = dd.value || (sel.pick && sel.pick.id); if (!id) { addMsg("note", "Pick a helper first."); return; }
-    try { await api("/api/setup/accept", { model_id: id }); addMsg("note", "Choice saved. Approve the download card to fetch it. The fingerprint is checked before use."); } catch (e) { addMsg("note", e.message); }
+    try { await api("/api/setup/accept", { model_id: id }); addMsg("note", "Choice saved. Approve the download card to fetch it. The app checks the file is the right one before use."); } catch (e) { addMsg("note", (e.friendly && e.friendly.message) || "Could not save that choice. Try again."); }
     modelKey = ""; refresh();
   } }, queued ? "Download card is waiting above" : "Accept and continue")));
   card.append(el("div", { class: "mut" }, "Nothing is downloaded until you click Approve on the download card."));
@@ -513,8 +514,7 @@ function renderModelCard() {
 // ---------- Free up GPU card (optional). Close = ask politely; Force only after 10 s plus a separate, explicit click. ----------
 let gpu = { items: null, vram_before: null, vram_now: null, skipped: false, busy: false, msgs: [] };
 const picked = new Set(), requestedAt = new Map(), forceArmed = new Set();
-function fmtMb(v) { return v == null ? "?" : (v / 1024).toFixed(1) + " GB"; }
-async function gpuCall(path, body) { try { return await api(path, body); } catch (e) { gpu.msgs = [e.message]; return null; } }
+async function gpuCall(path, body) { try { return await api(path, body); } catch (e) { gpu.msgs = [(e.friendly && e.friendly.message) || "Could not update that list. Try again."]; return null; } }
 async function gpuScan() {
   gpu.busy = true; renderGpuCard();
   const r = await gpuCall("/api/gpu/scan", {});
@@ -522,37 +522,39 @@ async function gpuScan() {
   gpu.busy = false; renderGpuCard();
 }
 async function gpuClose() {
-  const pids = [...picked]; if (!pids.length) { gpu.msgs = ["Tick at least one app first."]; renderGpuCard(); return; }
+  const ids = [...picked]; if (!ids.length) { gpu.msgs = ["Tick at least one app first."]; renderGpuCard(); return; }
+  const pids = ids.map((id) => { const it = (gpu.items || []).find((i) => (i.id || String(i.pid)) === id); return it && it.pid; }).filter((p) => p != null);
   const r = await gpuCall("/api/gpu/close", { pids });
-  if (r) { gpu.msgs = r.results.map((x) => { const it = (gpu.items || []).find((i) => i.pid === x.pid); return ((it && it.label) || "App") + ": " + String(x.status || "").replace("_", " ") + (x.detail ? " - " + x.detail : ""); }); r.results.forEach((x) => { if (x.status === "close_requested" || x.status === "no_window") requestedAt.set(x.pid, Date.now()); }); }
+  if (r) { gpu.msgs = r.results.map((x) => { const it = (gpu.items || []).find((i) => i.pid === x.pid || i.id === x.id); const name = (it && it.label) || x.label || "App"; if (x.status === "close_requested") return name + ": asked to close."; if (x.status === "no_window") return name + ": did not close yet."; if (x.status === "gone") return name + ": already closed."; return name + ": " + (x.detail || "left open."); }); r.results.forEach((x) => { if (x.status === "close_requested" || x.status === "no_window") requestedAt.set(x.id || String(x.pid), Date.now()); }); }
   renderGpuCard();
   setTimeout(gpuVram, 4000);
 }
 async function gpuVram() { const r = await gpuCall("/api/gpu/vram", {}); if (r) { gpu.vram_now = r.after_mb; renderGpuCard(); } }
-async function gpuForce(pid) {
+async function gpuForce(pid, gid) {
   const r = await gpuCall("/api/gpu/force", { pid: pid, confirm_unsaved: true });
-  if (r) gpu.msgs = [String(r.status || "").replace("_", " ") + (r.detail ? " - " + r.detail : "")];
-  forceArmed.delete(pid); renderGpuCard(); setTimeout(gpuVram, 3000);
+  if (r) gpu.msgs = [r.status === "force_closed" ? "Closed." : (r.detail || "Could not close that app.")];
+  forceArmed.delete(gid || String(pid)); renderGpuCard(); setTimeout(gpuVram, 3000);
 }
 function forceWait(pid) { const t = requestedAt.get(pid); return t ? Math.max(0, 10 - Math.floor((Date.now() - t) / 1000)) : null; }
 function renderGpuCard() {
-  const card = $("gpucard"); card.replaceChildren(el("h2", null, "Free up graphics memory (optional)"));
+  const card = $("gpucard"); card.replaceChildren(el("h2", null, "Close other apps (optional)"));
   if (gpu.skipped) { card.append(el("div", { class: "mut" }, "Skipped.")); card.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => { gpu.skipped = false; renderGpuCard(); } }, "Show again"))); return; }
-  card.append(el("div", { class: "mut" }, "The AI helper runs faster with more free graphics memory. This lists apps using the graphics card. You choose what to close; system, security and driver apps are never listed."));
+  card.append(el("div", { class: "mut" }, "Closing other apps can help your helper run faster. Only apps you pick will close. Windows and security software are never touched."));
   if (gpu.items) {
     if (!gpu.items.length) card.append(el("div", { class: "ok" }, "Nothing heavy found."));
     gpu.items.forEach((it) => {
-      const cb = el("input", { type: "checkbox", id: "gp" + it.pid }); cb.checked = picked.has(it.pid);
-      cb.onchange = () => { if (cb.checked) picked.add(it.pid); else picked.delete(it.pid); };
-      const line = el("div", null, cb, " " + it.label + (it.vram_mb != null ? " - " + (it.vram_mb / 1024).toFixed(1) + " GB" : ""));
+      const gid = it.id || String(it.pid);
+      const cb = el("input", { type: "checkbox", id: "gp" + gid }); cb.checked = picked.has(gid);
+      cb.onchange = () => { if (cb.checked) picked.add(gid); else picked.delete(gid); };
+      const line = el("div", null, cb, " " + it.label);
       card.append(line);
-      it.notes.forEach((n) => card.append(el("div", { class: "mut" }, n)));
-      if (requestedAt.has(it.pid)) {
-        const fb = el("button", { class: "danger", id: "gf" + it.pid, "data-pid": it.pid, onclick: () => { forceArmed.add(it.pid); renderGpuCard(); } }, "Force close");
-        card.append(el("div", { class: "row" }, fb)); fb.disabled = forceWait(it.pid) > 0;
-        if (forceArmed.has(it.pid)) {
+      (it.notes || []).forEach((n) => card.append(el("div", { class: "mut" }, n)));
+      if (requestedAt.has(gid)) {
+        const fb = el("button", { class: "danger", id: "gf" + gid, "data-pid": gid, onclick: () => { forceArmed.add(gid); renderGpuCard(); } }, "Force close");
+        card.append(el("div", { class: "row" }, fb)); fb.disabled = forceWait(gid) > 0;
+        if (forceArmed.has(gid)) {
           card.append(el("div", { class: "warn" }, "Force close ends the app immediately. Any unsaved work in " + it.label + " will be lost."));
-          card.append(el("div", { class: "row" }, el("button", { class: "danger", onclick: () => gpuForce(it.pid) }, "Yes, force close " + it.label), el("button", { class: "secondary", onclick: () => { forceArmed.delete(it.pid); renderGpuCard(); } }, "Cancel")));
+          card.append(el("div", { class: "row" }, el("button", { class: "danger", onclick: () => gpuForce(it.pid, gid) }, "Yes, force close " + it.label), el("button", { class: "secondary", onclick: () => { forceArmed.delete(gid); renderGpuCard(); } }, "Cancel")));
         }
       }
     });
@@ -562,10 +564,12 @@ function renderGpuCard() {
   if (gpu.items && gpu.items.length) row.append(el("button", { onclick: gpuClose }, "Close selected"));
   row.append(el("button", { class: "secondary", onclick: () => { gpu.skipped = true; renderGpuCard(); } }, "Skip"));
   card.append(row);
-  if (gpu.vram_before != null || gpu.vram_now != null) { const d = (gpu.vram_now != null && gpu.vram_before != null) ? gpu.vram_now - gpu.vram_before : null; card.append(el("div", null, "Free graphics memory: before " + fmtMb(gpu.vram_before) + " \u2192 now " + fmtMb(gpu.vram_now) + (d != null && d !== 0 ? " (" + (d > 0 ? "+" : "") + (d / 1024).toFixed(1) + " GB)" : ""))); }
+  if (gpu.items && (gpu.vram_before != null || gpu.vram_now != null) && gpu.vram_now != null && gpu.vram_before != null && gpu.vram_now > gpu.vram_before) {
+    card.append(el("div", { class: "ok" }, "Your helper may run faster now."));
+  }
   gpu.msgs.forEach((m) => card.append(el("div", { class: "mut" }, m)));
 }
-setInterval(() => { document.querySelectorAll("button[data-pid]").forEach((b) => { const w = forceWait(parseInt(b.getAttribute("data-pid"), 10)); b.disabled = w > 0; b.textContent = w > 0 ? "Force close (in " + w + "s)" : "Force close"; }); }, 1000);
+setInterval(() => { document.querySelectorAll("button[data-pid]").forEach((b) => { const w = forceWait(b.getAttribute("data-pid")); b.disabled = w > 0; b.textContent = w > 0 ? "Force close (in " + w + "s)" : "Force close"; }); }, 1000);
 renderGpuCard();
 
 refresh(); setInterval(refresh, 1500);

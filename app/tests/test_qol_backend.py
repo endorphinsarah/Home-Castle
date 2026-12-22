@@ -371,7 +371,7 @@ def test_model_health_dot(make, state, msg, dot):
     m = b.status()["model"]
     assert m["dot"] == dot and m["can_restart"] is True
     if state == "error":
-        assert m["friendly"]["code"] == "model_oom" and "Free up graphics memory" in m["friendly"]["next_step"]
+        assert m["friendly"]["code"] == "model_oom" and "Close heavy apps or games" in m["friendly"]["next_step"]
     assert b.model_restart()["state"] == "starting"
 
 

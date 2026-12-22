@@ -567,8 +567,9 @@ class Backend:
             who = kw.get("name") or "this device"
             return f"Re-check just one door on {who} to see whether it is still open. Nothing else is touched."
         if action == "download_model":
-            return (f"Download the AI helper once (about {kw.get('gb')} GB) from {kw.get('host')} and check its fingerprint before using it. "
-                    "This is the only time the app uses the internet. Nothing is looked at on your network.")
+            return (f"Download the helper once (about {kw.get('gb')} GB). "
+                    "This is the only time the app uses the internet. The app checks the file is the right one before using it. "
+                    "Nothing is looked at on your network.")
         if action == "schedule_reminder":
             return (f"Add a Windows reminder that opens this app every {kw['days']} days at {kw['time']} to show a message. "
                     "It never looks around by itself. You can remove it anytime.")
@@ -651,7 +652,7 @@ class Backend:
             info = self.llm_mgr.download_info()
             if not info:
                 raise PolicyError("No AI helper download is needed.")
-            display = f"Download the AI helper (~{info['size_gb']} GB) from {info['host']}, then check its fingerprint before use"
+            display = f"Download the helper (about {info['size_gb']} GB), then check the file is the right one before use"
             targets = [info["host"]]
             plain = self._plain(action, gb=info["size_gb"], host=info["host"])
         elif action == "schedule_reminder":
