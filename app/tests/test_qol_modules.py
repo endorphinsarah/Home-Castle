@@ -22,10 +22,11 @@ from single_instance import InstanceLock
 @pytest.mark.parametrize("text,code", [
     ("CUDA error: out of memory", "model_oom"), ("ggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate 8000 MiB", "model_oom"),
     ("[WinError 10048] Only one usage of each socket address", "port_busy"), ("bind: Address already in use", "port_busy"),
-    ("No active network adapter with a gateway", "no_network"),
+    ("No home network was found. Connect this PC to your home Wi-Fi or cable", "no_network"),
     ("This does not look like your saved home network 'x'", "wrong_network"),
-    ("Refusing: 8.8.8.8/24 is not inside private RFC1918 space (10/8). Public addresses are never scanned.", "out_of_scope"),
-    ("Refusing: proposed subnet '8.8.8.0/24' is not the confirmed subnet 192.168.1.0/24.", "out_of_scope"),
+    ("This doesn't look like a private home network.", "out_of_scope"),
+    ("Refusing: that suggestion is not your confirmed home network.", "out_of_scope"),
+    ("Please pause your VPN while checking your home network.", "vpn_active"),
     ("Not enough free disk space: need about 20 GB", "disk_full"), ("SHA-256 mismatch. The download was NOT used", "model_hash"),
     ("llama-server not found. Put it in the app folder", "llama_missing"), ("Administrator permission was not granted (UAC declined or failed).", "uac_declined"),
     ("The look around did not finish", "scan_failed"), ("something nobody expected", "unknown"),
@@ -50,9 +51,9 @@ def test_self_check_levels_and_first_fix():
     assert ok["overall"] == "ok" and ok["first_fix"] is None
     bad = er.self_check({"model_state": "error", "model_message": "CUDA error: out of memory", "subnets_found": True, "home_status": "mismatch", "vpn": ["WireGuard"], "disk_free_gb": 1})
     lv = {r["id"]: r["level"] for r in bad["rows"]}
-    assert bad["overall"] == "bad" and lv["scanner"] == "ok" and lv["model"] == "bad" and lv["home"] == "bad" and lv["vpn"] == "warn" and lv["disk"] == "bad"
+    assert bad["overall"] == "bad" and lv["scanner"] == "ok" and lv["model"] == "bad" and lv["home"] == "bad" and lv["vpn"] == "bad" and lv["disk"] == "bad"
     assert "nmap" not in json.dumps(bad).lower() and "npcap" not in json.dumps(bad).lower()
-    assert next(r for r in bad["rows"] if r["id"] == "model")["next_step"].startswith("Use the Free up GPU")
+    assert next(r for r in bad["rows"] if r["id"] == "model")["next_step"].startswith("Use the Free up graphics memory")
 
 
 # ---------- settings ----------
@@ -204,13 +205,13 @@ def test_home_network_save_match_mismatch(tmp_path):
     assert hn.check(ident)["status"] == "match"
     assert hn.check(ni.identity(cand, None, arp))["status"] == "match"                                       # same LAN over cable: fine
     r = hn.check(ni.identity({**cand, "cidr": "10.0.0.0/24"}, "HomeWifi", arp))
-    assert r["status"] == "mismatch" and "10.0.0.0/24" in " ".join(r["reasons"])
+    assert r["status"] == "mismatch" and "different home address range" in " ".join(r["reasons"])
     r = hn.check(ni.identity(cand, "CoffeeShop", arp))
     assert r["status"] == "mismatch" and "CoffeeShop" in r["reasons"][0]
     r = hn.check(ni.identity(cand, "HomeWifi", "  192.168.1.1  11-22-33-44-55-66  dynamic\n"))
     assert r["status"] == "mismatch" and "router" in r["reasons"][0]
     msg = ni.explain_mismatch(r)
-    assert "will not scan" in msg and er.classify(msg) == "wrong_network"
+    assert "will not look around" in msg and er.classify(msg) == "wrong_network"
 
 
 def test_wired_adapter_has_no_ssid_in_identity():
@@ -251,7 +252,7 @@ def test_describe_diff_plain_sentences():
     out = hs.describe_diff(d, lambda ip, mac, fb: "Cam" if ip == "192.168.1.31" else (fb or ip))
     assert out["counts"] == {"new": 1, "missing": 1, "port_changes": 1, "ip_changes": 1}
     text = " ".join(out["lines"])
-    assert "New device: Acme at 192.168.1.9" in text and "Not seen this time: 192.168.1.4" in text and "Cam (192.168.1.31) now has new open ports: tcp/23" in text and "no longer has these ports open: tcp/80" in text and "moved from 192.168.1.5 to 192.168.1.6" in text
+    assert "New device: Acme" in text and "Not seen this time:" in text and "Cam now has new open doors" in text and "no longer has some doors open" in text and "got a new home address" in text
 
 
 # ---------- report ----------
@@ -295,9 +296,9 @@ def test_audit_log_plain_english(tmp_path):
     (tmp_path / "pre-run-ledger.jsonl").write_text(json.dumps({"time": "2026-01-01T09:00:00-07:00", "event": "home_network_saved", "cidr": "192.168.1.0/24", "ssid": "HomeWifi"}) + "\n")
     out = auditlog.render(tmp_path / "runs", tmp_path)
     text = "\n".join(e["text"] for e in out)
-    assert out[-1]["text"].startswith("Saved 192.168.1.0/24 (Wi-Fi 'HomeWifi') as your home network")
-    assert "You confirmed your home network 192.168.1.0/24 by typing it." in text and "suggested by the local model" in text and "as administrator" in text
-    assert "You cancelled a scan" in text and "refused a step the model suggested" in text and "something new" in text
+    assert out[-1]["text"].startswith("Saved Wi-Fi 'HomeWifi' as your home network")
+    assert "You confirmed your home network." in text and "suggested by the AI helper" in text and "as administrator" in text
+    assert "You cancelled a scan" in text and "refused a step the AI helper suggested" in text and "something new" in text
     assert out[0]["time"] > out[-1]["time"] and all(not e["text"].startswith("{") for e in out)
 
 

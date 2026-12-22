@@ -66,7 +66,7 @@ def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free
             raise ValueError(f"Unknown model id '{override_id}'.")
         mode = classify(m)
         if mode is None:
-            warnings.append("Override does not fit this hardware's VRAM plus usable RAM; it will likely fail or thrash.")
+            warnings.append("This choice does not fit this PC's graphics memory plus regular memory; it will likely fail or run very slowly.")
         if not disk_ok(m):
             warnings.append("Override does not fit on disk.")
         return {"pick": _view(m), "mode": mode or "too_big", "reason": "You chose this model.", "warnings": warnings,
@@ -75,20 +75,20 @@ def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free
     full = [c for c in cands if c[1] == "full_gpu"]
     if full:
         m, mode = max(full, key=lambda c: c[0]["file_size_bytes"])
-        reason = f"Largest file that fits entirely in your free GPU memory ({vram / GiB:.1f} GiB free; needs {(m['file_size_bytes'] + overhead) / GiB:.1f} GiB including overhead)."
+        reason = f"Largest helper that fits entirely in free graphics memory ({vram / GiB:.1f} GB free)."
     else:
         pref = manifest.get("partial_offload_preference", [])
         order = {mid: i for i, mid in enumerate(pref)}
         offl = [c for c in cands if c[1] in ("partial_offload", "cpu_only") and c[0]["id"] in order]
         if not offl:
-            return {"pick": None, "mode": "none", "reason": "No listed model fits this PC's memory (GPU + RAM) and disk. Use the stub model for the UI, or add a smaller model to the manifest.",
+            return {"pick": None, "mode": "none", "reason": "No listed AI helper fits this PC's memory and disk. Use Practice offline, or add a smaller helper.",
                     "warnings": warnings, "alternatives": [], "override": False}
         m, mode = min(offl, key=lambda c: order[c[0]["id"]])
         if mode == "partial_offload":
-            reason = (f"No listed model fits fully in {vram / GiB:.1f} GiB of free GPU memory. This one is the preferred model that fits when part of it "
-                      f"(the MoE experts) sits in system RAM. Slower than a full-GPU fit.")
+            reason = (f"No listed helper fits fully in {vram / GiB:.1f} GB of free graphics memory. This one is the preferred helper that still fits when part of it "
+                      "uses regular memory. It will be slower.")
         else:
-            reason = "No usable GPU found. This runs on the CPU from system RAM: expect it to be slow."
+            reason = "No usable graphics card found. This runs from regular memory, so expect it to be slow."
     alts = [_view(c[0]) for c in cands if c[0]["id"] != m["id"]]
     alts.sort(key=lambda a: a["size_bytes"])
     return {"pick": _view(m), "mode": mode, "reason": reason, "warnings": warnings, "alternatives": alts[:6], "override": False,

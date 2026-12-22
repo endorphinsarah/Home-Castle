@@ -14,7 +14,7 @@
     const h = document.createElement("h2");
     h.textContent = "The window opened, but the controls did not start";
     const p = document.createElement("div");
-    p.textContent = text || "Close Home Castle and open it again. If this stays, send the log file from the folder named in Is everything working?";
+    p.textContent = text || "Close Home Castle and open it again. If this stays, send the help file named in Is everything working?";
     el.append(h, p);
   }
   window.hhShowBootError = banner;

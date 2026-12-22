@@ -247,7 +247,7 @@ jobs:
           test -f "$exe"
           test -f "$zip"
           if gh release view "v$VERSION" >/dev/null 2>&1; then
-            echo "Release v${VERSION} already exists. Bump the version before publishing (e.g. 0.1.4 -> 0.1.5, rolling 0.1.9 -> 0.2.0)."
+            echo "Release v${VERSION} already exists. Bump the version before publishing (e.g. 0.1.5 -> 0.1.6, rolling 0.1.9 -> 0.2.0)."
             exit 1
           fi
           gh release create "v$VERSION" "$exe" "$zip" --title "$title" --notes "$notes" --target main

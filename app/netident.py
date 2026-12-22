@@ -68,8 +68,24 @@ def gateway_mac(gateway_ip: str | None, arp_text: str) -> str | None:
     return None
 
 
+def is_wifi_alias(alias: str | None) -> bool:
+    return bool(WIFI_ALIAS.search(alias or ""))
+
+
+def plain_connection_label(cand: dict, ssid: str | None = None) -> str:
+    """Warm label for the home-network card. Never includes addresses or CIDR."""
+    alias = str(cand.get("alias") or "").strip()
+    if is_wifi_alias(alias):
+        name = (ssid or "").strip()
+        return f"Wi-Fi: {name}" if name else "Wi-Fi"
+    if not alias or re.search(r"ethernet|lan|wired", alias, re.I):
+        extra = "" if (not alias or re.fullmatch(r"ethernet", alias, re.I)) else f" ({alias})"
+        return "Wired connection (Ethernet)" if not extra else f"Wired connection{extra}"
+    return f"Home connection ({alias})"
+
+
 def identity(cand: dict, ssid: str | None, arp_text: str) -> dict:
-    wifi = bool(WIFI_ALIAS.search(cand.get("alias") or ""))
+    wifi = is_wifi_alias(cand.get("alias"))
     return {"ssid": ssid if wifi else None, "gateway_ip": cand.get("gateway"), "gateway_mac": gateway_mac(cand.get("gateway"), arp_text), "cidr": cand["cidr"],
             "adapter": cand.get("alias")}
 
@@ -99,9 +115,9 @@ class HomeNetwork:
             return {"status": "unsaved", "reasons": [], "saved": None, "current": cur}
         why = []
         if saved["cidr"] != cur["cidr"]:
-            why.append(f"the address range is {cur['cidr']} instead of {saved['cidr']}")
+            why.append("this connection uses a different home address range than the one you saved")
         if saved.get("gateway_mac") and cur.get("gateway_mac") and saved["gateway_mac"] != cur["gateway_mac"]:
-            why.append("the router's hardware address is different")
+            why.append("the router looks different from the one you saved")
         if saved.get("ssid") and cur.get("ssid") and saved["ssid"] != cur["ssid"]:
             why.append(f"you are on the Wi-Fi '{cur['ssid']}' instead of '{saved['ssid']}'")
         if why:
@@ -110,7 +126,8 @@ class HomeNetwork:
 
 
 def explain_mismatch(res: dict) -> str:
-    saved = res["saved"]
-    label = (f"'{saved['ssid']}' ({saved['cidr']})" if saved.get("ssid") else saved["cidr"])
-    return ("This does not look like your saved home network " + label + ": " + "; ".join(res["reasons"]) + ". "
-            "To protect other people's networks I will not scan until it matches. If you moved or changed routers, press 'Save this as my home network'.")
+    saved = res["saved"] or {}
+    label = f"Wi-Fi '{saved['ssid']}'" if saved.get("ssid") else "your saved home network"
+    return ("This does not look like " + label + ": " + "; ".join(res["reasons"]) + ". "
+            "Home Castle stays locked to your home network, so it will not look around until you are back on it. "
+            "If you moved or changed routers, press 'This is my home network now'.")

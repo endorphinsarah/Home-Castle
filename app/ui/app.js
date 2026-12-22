@@ -56,7 +56,7 @@ function setCard(id, key, build) {
 function tech(cardId, ...kids) {
   const open = !state.settings.plain_language || openTech.has(cardId);
   return el("details", { class: "tech", open: open, ontoggle: (ev) => { if (!state.settings.plain_language) return; if (ev.target.open) openTech.add(cardId); else openTech.delete(cardId); } },
-    el("summary", null, "Show technical details"), ...kids);
+    el("summary", null, "Show more details"), ...kids);
 }
 const techKey = (id) => [state.settings.plain_language, openTech.has(id)];
 function copyText(text) {
@@ -85,9 +85,9 @@ function renderHeader() {
     model.append(" ", el("button", { class: "tiny secondary", onclick: () => act(() => api("/api/model/restart", {})) }, "Restart"));
   bar.append(model);
   const n = s.network, hs = n.home.status;
-  const nettxt = (n.ssid ? "Wi-Fi: " + n.ssid : (n.adapter || "no network")) + (n.cidr ? " \u00b7 " + n.cidr : "");
+  const nettxt = n.label || (n.ssid ? "Wi-Fi: " + n.ssid : "No home network");
   bar.append(el("span", { class: "pill " + (hs === "mismatch" ? "bad" : ""), title: n.home.plain || "" }, nettxt + (hs === "match" ? " \u00b7 home \u2713" : hs === "mismatch" ? " \u00b7 \u26a0 not your saved home" : "")));
-  if (n.vpn.length) bar.append(el("span", { class: "pill warnpill", title: n.vpn.join(", ") }, "\u26a0 VPN on"));
+  if (n.vpn.length) bar.append(el("span", { class: "pill warnpill", title: "Please pause your VPN while checking your home network" }, "\u26a0 VPN on"));
   bar.append(el("span", { class: "pill " + (s.offline.offline ? "" : "warnpill"), title: s.offline.label }, s.offline.offline ? "Offline mode" : "Online: downloading"));
   const st = $("stages"); st.replaceChildren();
   state.stages.forEach((g, i) => {
@@ -132,7 +132,7 @@ function renderChat() {
   const grew = h.length !== lastHistoryLen;
   lastHistoryLen = h.length; lastChipKey = key;
   const chat = $("chat"); chat.replaceChildren();
-  if (!h.length) addMsg("assistant", "Hi, I'm Home Castle. I can help you take stock of the devices on your home network, in plain words. Nothing happens until you approve it. Confirm your network on the right, then press Next step or say \"start\".");
+  if (!h.length) addMsg("assistant", "Hi, I'm Home Castle. I can help you take stock of the devices on your home network, in plain words. Nothing happens until you approve it. Confirm you are on your home network on the right, then press Next step or say \"start\".");
   h.forEach((m) => addMsg(m.role, m.content));
   localNotes.slice(-6).forEach((n) => addMsg("note", n, true));
   if (chips && chips.length) {
@@ -150,7 +150,7 @@ async function sendText(text) {
 }
 function send() { const inp = $("msg"); const t = inp.value.trim(); if (!t) return; inp.value = ""; sendText(t); }
 async function doNext() {
-  try { const r = await api("/api/next", {}); if (!r.proposal) addMsg("note", "No step is available right now (confirm your network first, set up the model, or everything allowed has run)."); } catch (e) { fail(e); }
+  try { const r = await api("/api/next", {}); if (!r.proposal) addMsg("note", "No step is available right now. Confirm your home network first, set up the AI helper, or everything allowed has already run."); } catch (e) { fail(e); }
   refresh();
 }
 
@@ -165,8 +165,8 @@ function renderFirstRun() {
 function aboutBody() {
   const ul = (items) => el("ul", { class: "list" }, ...items.map((t) => el("li", null, t)));
   return el("div", null,
-    el("div", { class: "ok" }, "It DOES"), ul(["Looks at the devices on your own home network and shows them in plain words.", "Points out simple things worth fixing, and explains what they mean at home.", "Remembers names you give your devices, and shows what changed since last time.", "Runs a small AI on this PC. Nothing leaves your computer.", "Shows what it will do and waits for your Approve click before every look around."]),
-    el("div", { class: "bad" }, "It NEVER"), ul(["Scans the internet, or any network that is not your saved home network.", "Changes your router or any device. It only looks.", "Tries passwords or breaks into anything.", "Sends your data anywhere. No tracking. The only internet use is downloading the AI model once, after you approve.", "Lets the AI run anything. The AI can only suggest; you click Approve."]));
+    el("div", { class: "ok" }, "It DOES"), ul(["Looks at the devices on your own home network and shows them in plain words.", "Points out simple things worth fixing, and explains what they mean at home.", "Remembers names you give your devices, and shows what changed since last time.", "Runs a small AI helper on this PC. Nothing leaves your computer.", "Shows what it will do and waits for your Approve click before every look around."]),
+    el("div", { class: "bad" }, "It NEVER"), ul(["Scans the internet, or any network that is not your saved home network.", "Changes your router or any device. It only looks.", "Tries passwords or breaks into anything.", "Sends your data anywhere. No tracking. The only internet use is downloading the AI helper once, after you approve.", "Lets the AI helper run anything. The helper can only suggest; you click Approve."]));
 }
 function renderApprovals() {
   const pend = state.pending;
@@ -176,11 +176,10 @@ function renderApprovals() {
     ap.append(el("h2", null, "Your approval is needed"));
     pend.forEach((p) => {
       ap.append(el("div", { class: "big" }, p.title), el("div", null, p.plain || ""));
-      if (p.meta && p.meta.vpn) ap.append(el("div", { class: "warn" }, "A VPN looks active (" + p.meta.vpn.join(", ") + "). Results may be incomplete; turning it off first is better."));
-      ap.append(el("div", { class: "mut" }, "What will happen:"), el("div", null, p.command));
+      ap.append(el("div", { class: "mut" }, "What will happen:"), el("div", null, p.plain || p.command));
       const tb = [];
-      if (p.cidr) tb.push(el("div", null, "Home network: " + p.cidr + "   Devices: " + p.target_count + (p.targets_preview.length ? " (" + p.targets_preview.slice(0, 6).join(", ") + (p.target_count > 6 ? ", ..." : "") + ")" : "")));
-      const who = p.origin === "model" ? "the helper" : p.origin === "rules" ? "Home Castle" : "you";
+      if (p.target_count) tb.push(el("div", null, "This look stays on your home network. Devices in this step: " + p.target_count));
+      const who = p.origin === "model" ? "the AI helper" : p.origin === "rules" ? "Home Castle" : "you";
       tb.push(el("div", { class: "mut" }, "Suggested by " + who + ". This card expires in " + p.expires_in_s + " seconds."));
       ap.append(tech("approvals", ...tb));
       ap.append(el("div", { class: "row" },
@@ -205,7 +204,7 @@ function renderJob() {
         jb.append(el("div", { class: "mut" }, left > 0 ? "About " + fmtMin(left) + " left (estimate from " + j.estimate.basis + ")" : "Taking longer than expected. It is still working; you can cancel."));
       }
       if (pct !== null) { const b = el("div", { class: "bar", role: "progressbar", "aria-valuenow": pct }, el("div")); b.firstChild.style.width = pct + "%"; jb.append(b); }
-      if (j.cancellable) jb.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/cancel", {}); if (!r.cancelled) addMsg("note", r.reason); else addMsg("note", "Scan cancelled. Nothing was changed on any device."); }) }, "Cancel scan")));
+      if (j.cancellable) jb.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/cancel", {}); if (!r.cancelled) addMsg("note", r.reason); else addMsg("note", "Look-around cancelled. Nothing was changed on any device."); }) }, "Cancel look-around")));
     } else if (j.status === "cancelled") jb.append(el("div", { class: "warn" }, "Cancelled. Nothing was changed on any device. Press Next step to start again."));
     else if (j.status === "error") {
       const f = j.friendly;
@@ -227,22 +226,42 @@ function renderError() {
       el("button", { class: "secondary", onclick: () => openOverlay("selfcheck") }, "Is everything working?")));
   });
 }
+function selectedHomeIndex(connections) {
+  const sel = $("homeconn");
+  if (sel && sel.value !== "") return parseInt(sel.value, 10);
+  return connections.length === 1 ? connections[0].index : (connections[0] ? connections[0].index : 0);
+}
 function renderNetwork() {
   const s = state, n = s.status.network;
-  setCard("subnet", [s.locked_subnet, s.candidates, n.home, n.vpn, n.ssid], (sn) => {
-    sn.append(el("h2", null, "Your network"));
-    if (n.vpn.length) sn.append(el("div", { class: "warn" }, "A VPN looks active (" + n.vpn.join(", ") + "). Turn it off while you scan, or some home devices will not be reachable."));
-    if (s.locked_subnet) { sn.append(el("div", { class: "ok" }, "Locked to " + s.locked_subnet + " (private range)"), el("div", { class: "mut" }, "Public addresses are refused by the app.")); return; }
-    if (!s.candidates.length) { sn.append(el("div", { class: "warn" }, "No active network with a router was detected. Connect to your home Wi-Fi or cable and restart.")); return; }
+  const connections = s.home_connections || n.connections || [];
+  setCard("homenet", [s.home_confirmed, connections, n.home, n.vpn, n.ssid, n.label, n.private, s.candidates.length], (sn) => {
+    sn.append(el("h2", null, "Your home network"));
+    if (n.vpn.length) {
+      sn.append(el("div", { class: "warn" }, "Please pause your VPN while checking your home network."));
+      return;
+    }
+    if (s.home_confirmed) {
+      sn.append(el("div", { class: "ok" }, "Home Castle is set to your home network."), el("div", { class: "mut" }, "It will only look at this home network. If you connect somewhere else, it stays locked and will not look around."));
+      return;
+    }
+    if (!s.candidates.length) { sn.append(el("div", { class: "warn" }, "No home network was found. Connect this PC to your home Wi-Fi or cable, then open the app again.")); return; }
+    if (!connections.length) { sn.append(el("div", { class: "warn" }, "This doesn't look like a private home network.")); return; }
     if (n.home.status === "mismatch") sn.append(el("div", { class: "bad" }, n.home.plain));
     else if (n.home.status === "match") sn.append(el("div", { class: "ok" }, "This is your saved home network."));
-    else sn.append(el("div", { class: "mut" }, "The first network you confirm is saved as your home network. After that I refuse to scan anything else."));
-    const sel = el("select", { id: "adapter", "aria-label": "Network adapter" });
-    s.candidates.forEach((c) => sel.append(el("option", { value: c.index }, c.alias + " - " + c.ip + "/" + c.prefix + " -> " + c.cidr)));
-    const inp = el("input", { type: "text", id: "typed", placeholder: "type the subnet, e.g. 192.168.1.0/24", "aria-label": "Type your subnet to confirm" });
-    sn.append(el("div", { class: "mut" }, "Detected adapter:"), sel, el("div", { class: "mut" }, "Type the subnet exactly to confirm it is yours:"), inp);
-    const row = el("div", { class: "row" }, el("button", { onclick: () => act(async () => { const r = await api("/api/subnet", { index: parseInt(sel.value, 10), typed: inp.value.trim() }); if (r.home_saved_now) addMsg("note", "Saved " + r.cidr + " as your home network."); if (r.warning) addMsg("note", r.warning); }) }, "Confirm subnet"));
-    if (n.home.status === "mismatch") row.append(el("button", { class: "secondary", onclick: () => act(async () => { await api("/api/home/save", { index: parseInt(sel.value, 10), typed: inp.value.trim() }); addMsg("note", "Saved as your home network. Now press Confirm subnet."); }) }, "Save this as my home network"));
+    else sn.append(el("div", { class: "mut" }, "The first home network you confirm is saved. After that, Home Castle stays locked to it."));
+    if (connections.length === 1) {
+      sn.append(el("div", { class: "big" }, connections[0].label));
+    } else {
+      const sel = el("select", { id: "homeconn", "aria-label": "Home connection" });
+      connections.forEach((c) => sel.append(el("option", { value: c.index }, c.label)));
+      sn.append(el("div", { class: "mut" }, "More than one home connection is active. Pick the one you are using:"), sel);
+    }
+    const row = el("div", { class: "row" });
+    if (n.home.status === "mismatch") {
+      row.append(el("button", { onclick: () => act(async () => { const r = await api("/api/home/save", { index: selectedHomeIndex(connections) }); addMsg("note", "Saved " + (r.label || "this connection") + " as your home network."); }) }, "This is my home network now"));
+    } else {
+      row.append(el("button", { onclick: () => act(async () => { const r = await api("/api/home/confirm", { index: selectedHomeIndex(connections) }); if (r.home_saved_now) addMsg("note", "Saved " + (r.label || "this connection") + " as your home network."); }) }, "Yes, I'm on my home network"));
+    }
     sn.append(row);
   });
 }
@@ -257,8 +276,8 @@ function renderSpotlight() {
       const nick = el("input", { type: "text", value: draft.nick, placeholder: "e.g. Living room TV", "aria-label": "Name for " + d.display_name, oninput: (ev) => { draft.nick = ev.target.value; } });
       const sel = el("select", { "aria-label": "Type", onchange: (ev) => { draft.type = ev.target.value; } });
       state.device_types.forEach((t) => { const o = el("option", { value: t.id }, t.icon + " " + t.label); if (t.id === draft.type) o.setAttribute("selected", ""); sel.append(o); });
-      c.append(el("div", { class: "dev" }, el("div", null, d.icon + " " + d.display_name + " \u00b7 " + d.ip + (d.new ? " \u00b7 NEW" : "")),
-        el("div", { class: "mut" }, (d.vendor || "maker unknown") + (d.ports.length ? " \u00b7 answers on " + d.ports.join(", ") : "") + (d.private_mac ? " \u00b7 uses a private address (phones do this, so it can look new each time)" : "")), nick, sel,
+      c.append(el("div", { class: "dev" }, el("div", null, d.icon + " " + d.display_name + (d.new ? " \u00b7 NEW" : "")),
+        el("div", { class: "mut" }, (d.vendor || "maker unknown") + (d.ports.length ? " \u00b7 some doors answered" : "") + (d.private_mac ? " \u00b7 phones often look new each time they reconnect" : "")), nick, sel,
         el("div", { class: "row" }, el("button", { onclick: () => act(() => api("/api/device", { key: d.key, nickname: draft.nick, type: draft.type, known: true })) }, "That's mine"),
           el("button", { class: "secondary", onclick: () => { notSure.add(d.key); cardKeys.spotlight = null; addMsg("note", "OK. Tip: compare with the device list in your router's app, or switch the device off and scan again to see if it disappears."); refresh(); } }, "Not sure"))));
     });
@@ -273,7 +292,7 @@ function renderFindings() {
     const names = {}; (state.inventory ? state.inventory.devices : []).forEach((d) => { names[d.ip] = d.display_name; });
     F.forEach((f) => {
       const box = el("div", { class: "finding " + f.severity });
-      box.append(el("div", { class: "big" }, f.title + " ", el("span", { class: "tag" }, SEV[f.severity])), el("div", { class: "mut" }, (names[f.device_ip] || f.device_ip) + " (" + f.device_ip + ")"));
+      box.append(el("div", { class: "big" }, f.title + " ", el("span", { class: "tag" }, SEV[f.severity])), el("div", { class: "mut" }, names[f.device_ip] || "A device on your home network"));
       box.append(el("div", null, el("b", null, "What this means at home: "), f.what_it_means), el("div", null, el("b", null, "What you can do: "), f.fix_hint));
       if (f.status === "still_open") box.append(el("div", { class: "warn" }, "Re-checked: it is still open."));
       if (f.status === "verified_closed") box.append(el("div", { class: "ok" }, "Re-checked: it is no longer open. \u2713"));
@@ -281,7 +300,7 @@ function renderFindings() {
       box.append(tech("findings", el("div", null, f.technical)));
       box.append(el("div", { class: "row" },
         el("button", { class: "secondary", onclick: () => act(async () => { explained[f.id] = await api("/api/explain", { finding_id: f.id, level: "simpler" }); cardKeys.findings = null; }) }, "Explain more simply"),
-        el("button", { class: "secondary", disabled: f.verifiable ? null : "disabled", title: f.verifiable ? "Re-checks only this one item. You approve it first." : "Cannot be re-checked on its own", onclick: () => act(async () => { await api("/api/verify", { finding_id: f.id }); addMsg("note", "Approve the re-check on the right to run it."); }) }, "Verify this fix")));
+        el("button", { class: "secondary", disabled: f.verifiable ? null : "disabled", title: f.verifiable ? "Re-checks only this one item. You approve it first." : "Cannot be re-checked on its own", onclick: () => act(async () => { await api("/api/verify", { finding_id: f.id }); addMsg("note", "Approve the re-check on the right to run it."); }) }, "Check this fix")));
       c.append(box);
     });
   });
@@ -300,13 +319,13 @@ function renderResults() {
     rs.append(el("h2", null, "Results"));
     if (!s.inventory) { rs.append(el("div", { class: "mut" }, "No scan yet.")); return; }
     rs.append(el("div", null, s.inventory.device_count + " devices found"));
-    const t = el("table"); t.append(el("tr", null, el("th", null, "Device"), el("th", null, "Address")));
-    s.inventory.devices.slice(0, 40).forEach((d) => t.append(el("tr", null, el("td", null, d.icon + " " + d.display_name + (d.is_this_pc ? " (this PC)" : "")), el("td", null, d.ip))));
+    const t = el("table"); t.append(el("tr", null, el("th", null, "Device"), el("th", null, "Maker")));
+    s.inventory.devices.slice(0, 40).forEach((d) => t.append(el("tr", null, el("td", null, d.icon + " " + d.display_name + (d.is_this_pc ? " (this PC)" : "")), el("td", null, d.vendor || "unknown"))));
     rs.append(t);
-    const tt = el("table"); tt.append(el("tr", null, el("th", null, "IP"), el("th", null, "Hardware ID"), el("th", null, "Maker"), el("th", null, "Ports")));
-    s.inventory.devices.slice(0, 40).forEach((d) => tt.append(el("tr", null, el("td", null, d.ip), el("td", null, d.mac || "?"), el("td", null, d.vendor || "?"), el("td", null, d.open_ports.map((p) => p.port).join(",")))));
+    const tt = el("table"); tt.append(el("tr", null, el("th", null, "Device"), el("th", null, "Maker"), el("th", null, "Doors that answered")));
+    s.inventory.devices.slice(0, 40).forEach((d) => tt.append(el("tr", null, el("td", null, d.display_name), el("td", null, d.vendor || "unknown"), el("td", null, String((d.open_ports || []).length || "none")))));
     rs.append(tech("results", tt));
-    if (s.summary) rs.append(el("div", { class: "mut" }, "Model summary:"), el("div", { id: "summary" }, s.summary));
+    if (s.summary) rs.append(el("div", { class: "mut" }, "Helper summary:"), el("div", { id: "summary" }, s.summary));
     else if (s.llm.state === "ready") rs.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(() => api("/api/summarize", {})) }, "Write summary")));
     const row = el("div", { class: "row" });
     const exp = (mask) => act(async () => { const r = await api("/api/report", { mask: mask }); addMsg("note", "Report saved: " + r.path + " (open it in your browser; Print > Save as PDF)."); });
@@ -314,8 +333,8 @@ function renderResults() {
     rs.append(row);
     rs.append(el("div", { class: "row" },
       el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/collect", { redact: false }); addMsg("note", "Zip written: " + r.path); }) }, "Zip results"),
-      el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/collect", { redact: true }); addMsg("note", "Zip written (MACs masked): " + r.path); }) }, "Zip (mask MACs)")));
-    rs.append(el("div", { class: "mut" }, "Run folder: " + s.run_dir + ". Fill in feedback.md there."));
+      el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/collect", { redact: true }); addMsg("note", "Zip written with hardware IDs hidden: " + r.path); }) }, "Zip (hide hardware IDs)")));
+    rs.append(el("div", { class: "mut" }, "This visit's notes are saved on this PC. You can fill in feedback.md in the visit folder."));
   });
 }
 
@@ -335,7 +354,7 @@ function renderOverlay() {
   if (!overlay) { o.className = "overlay hidden"; return; }
   o.className = "overlay";
   const p = el("div", { class: "panel", role: "dialog", "aria-label": overlay });
-  p.append(el("div", { class: "row between" }, el("h2", null, { about: "What this app does and never does", history: "Scan history", audit: "Audit log (what the app did, in plain words)", selfcheck: "Is everything working?", settings: "Settings" }[overlay]),
+  p.append(el("div", { class: "row between" }, el("h2", null, { about: "What this app does and never does", history: "Past look-arounds", audit: "What the app did, in plain words", selfcheck: "Is everything working?", settings: "Settings" }[overlay]),
     el("button", { class: "secondary", onclick: closeOverlay }, "Close")));
   const d = overlayData;
   if (overlay === "about") p.append(aboutBody());
@@ -345,7 +364,7 @@ function renderOverlay() {
     p.append(el("div", { class: d.overall === "ok" ? "ok big" : d.overall === "warn" ? "warn big" : "bad big" }, d.summary));
     d.rows.forEach((r) => p.append(el("div", { class: "chk" }, el("span", { class: r.level === "ok" ? "ok" : r.level === "warn" ? "warn" : "bad" }, r.level === "ok" ? "\u2713 " : r.level === "warn" ? "! " : "\u2717 "), el("b", null, r.label + ": "), r.plain,
       r.next_step ? el("div", { class: "mut" }, "Next: " + r.next_step + " ") : null, r.link ? el("a", { href: r.link, target: "_blank", rel: "noopener noreferrer" }, "Microsoft download page") : null)));
-    if (d.log_path) p.append(el("div", { class: "mut" }, "Diagnostic log: " + d.log_path));
+    if (d.log_path) p.append(el("div", { class: "mut" }, "Help file to send if something went wrong: " + d.log_path));
     p.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => openOverlay("selfcheck") }, "Check again")));
   } else if (overlay === "audit") {
     if (!d.entries.length) p.append(el("div", { class: "mut" }, "Nothing yet."));
@@ -357,19 +376,19 @@ function historyBody(p) {
   const d = overlayData;
   if (d.open) {
     const v = d.open;
-    p.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => { d.open = null; renderOverlay(); } }, "\u2190 All scans")), el("div", { class: "big" }, "Scan " + v.run_id + " \u00b7 " + v.inventory.device_count + " devices"));
+    p.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => { d.open = null; renderOverlay(); } }, "\u2190 All visits")), el("div", { class: "big" }, v.inventory.device_count + " devices"));
     p.append(el("div", null, v.changes.headline)); v.changes.lines.forEach((l) => p.append(el("div", { class: "mut" }, "\u2022 " + l)));
-    v.findings.forEach((f) => p.append(el("div", { class: "finding " + f.severity }, el("b", null, f.title), " \u00b7 " + f.device_ip, el("div", { class: "mut" }, f.what_it_means))));
-    const t = el("table"); t.append(el("tr", null, el("th", null, "Device"), el("th", null, "Address"), el("th", null, "Ports")));
-    v.inventory.devices.forEach((x) => t.append(el("tr", null, el("td", null, x.icon + " " + x.display_name), el("td", null, x.ip), el("td", null, x.open_ports.map((q) => q.port).join(",")))));
-    p.append(t, el("div", { class: "mut" }, "Folder: " + v.folder));
+    v.findings.forEach((f) => p.append(el("div", { class: "finding " + f.severity }, el("b", null, f.title), el("div", { class: "mut" }, f.what_it_means))));
+    const t = el("table"); t.append(el("tr", null, el("th", null, "Device"), el("th", null, "Maker")));
+    v.inventory.devices.forEach((x) => t.append(el("tr", null, el("td", null, x.icon + " " + x.display_name), el("td", null, x.vendor || "unknown"))));
+    p.append(t);
     p.append(el("div", { class: "row" }, el("button", { onclick: () => act(async () => { const r = await api("/api/report", { run_id: v.run_id, mask: false }); addMsg("note", "Report saved: " + r.path); }) }, "Export this report"), el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/report", { run_id: v.run_id, mask: true }); addMsg("note", "Report saved: " + r.path); }) }, "Export (hidden)")));
     return;
   }
-  if (!d.runs.length) p.append(el("div", { class: "mut" }, "No saved scans yet."));
+  if (!d.runs.length) p.append(el("div", { class: "mut" }, "No saved visits yet."));
   const t = el("table"); t.append(el("tr", null, el("th", null, "When"), el("th", null, "Devices"), el("th", null, "Changes"), el("th", null, "")));
   d.runs.forEach((r) => t.append(el("tr", null, el("td", null, (r.time || r.run_id).replace("T", " ").slice(0, 16)), el("td", null, String(r.device_count)),
-    el("td", null, r.has_previous ? r.new + " new, " + r.missing + " not seen, " + r.port_changes + " port changes" : "first scan"),
+    el("td", null, r.has_previous ? r.new + " new, " + r.missing + " not seen, " + r.port_changes + " door changes" : "first visit"),
     el("td", null, el("button", { class: "tiny secondary", onclick: async () => { try { d.open = await api("/api/history/open", { run_id: r.run_id }); renderOverlay(); } catch (e) { fail(e); } } }, "Open")))));
   p.append(t);
 }
@@ -379,11 +398,11 @@ function settingsBody(p) {
   const theme = el("button", { class: "secondary", onclick: () => set({ theme: S.theme === "dark" ? "light" : "dark" }) }, "Switch to " + (S.theme === "dark" ? "light" : "dark") + " theme");
   const slider = el("input", { type: "range", min: "0.8", max: "1.6", step: "0.05", value: String(S.text_scale), "aria-label": "Text size", onchange: (ev) => set({ text_scale: parseFloat(ev.target.value) }) });
   const plain = el("input", { type: "checkbox", checked: S.plain_language ? "checked" : null, onchange: (ev) => set({ plain_language: ev.target.checked }) });
-  const idle = el("input", { type: "number", min: "0", max: "240", value: String(S.idle_unload_minutes), "aria-label": "Idle unload minutes", onchange: (ev) => set({ idle_unload_minutes: parseInt(ev.target.value, 10) || 0 }) });
-  p.append(el("div", { class: "row" }, "Theme: ", theme), el("div", { class: "row" }, "Text size: ", slider), el("label", { class: "row" }, plain, " Plain language (hide technical details until I ask)"),
-    el("label", { class: "row" }, "Unload the model after ", idle, " idle minutes (0 = never)"));
+  const idle = el("input", { type: "number", min: "0", max: "240", value: String(S.idle_unload_minutes), "aria-label": "Minutes before the helper rests", onchange: (ev) => set({ idle_unload_minutes: parseInt(ev.target.value, 10) || 0 }) });
+  p.append(el("div", { class: "row" }, "Theme: ", theme), el("div", { class: "row" }, "Text size: ", slider), el("label", { class: "row" }, plain, " Plain language (hide extra details until I ask)"),
+    el("label", { class: "row" }, "Let the AI helper rest after ", idle, " idle minutes (0 = never)"));
   const R = S.reminder;
-  p.append(el("h2", null, "Re-scan reminder (off by default)"), el("div", { class: "mut" }, "A Windows scheduled task that only shows a message. It never scans. Creating it needs your approval on the right (you see the exact command)."));
+  p.append(el("h2", null, "Look-around reminder (off by default)"), el("div", { class: "mut" }, "A Windows reminder that only shows a message. It never looks around by itself. Creating it needs your approval on the right."));
   if (R.enabled) p.append(el("div", { class: "ok" }, "On: every " + R.every_days + " days at " + R.time), el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { await api("/api/reminder/remove", {}); closeOverlay(); addMsg("note", "Approve the removal card on the right."); }) }, "Remove reminder")));
   else { const days = el("input", { type: "number", min: "1", max: "365", value: String(R.every_days), "aria-label": "Days between reminders" }), tm = el("input", { type: "text", value: R.time, "aria-label": "Time of day" });
     p.append(el("div", { class: "row" }, "Every ", days, " days at ", tm), el("div", { class: "row" }, el("button", { onclick: () => act(async () => { await api("/api/reminder/propose", { every_days: parseInt(days.value, 10), time: tm.value.trim() }); closeOverlay(); addMsg("note", "Approve the reminder card on the right to create it."); }) }, "Set up reminder"))); }
@@ -442,7 +461,7 @@ function renderSetup() {
 function practiceButton() {
   return el("button", { class: "secondary", onclick: () => act(async () => {
     await api("/api/model/practice", {});
-    addMsg("note", "Practice mode is on. Nothing is downloaded. Confirm your network, press Next step, then Approve.");
+    addMsg("note", "Practice mode is on. Nothing is downloaded. Confirm your home network, press Next step, then Approve.");
   }) }, "Practice offline (no download)");
 }
 function renderModelCard() {
@@ -452,43 +471,43 @@ function renderModelCard() {
   if (needs && planFor !== (s.llm.label || "choice")) { planFor = s.llm.label || "choice"; loadPlan(); }
   const key = (s.llm.label || "") + "|" + (plan ? "p" : "n") + "|" + (needs ? s.pending.length : 0);
   if (key === modelKey) return;
-  modelKey = key; card.replaceChildren(el("h2", null, "Helper setup"));
+  modelKey = key; card.replaceChildren(el("h2", null, "AI helper setup"));
   if (!needs) {
     const practice = (s.llm.message || "").toLowerCase().indexOf("practice") >= 0;
-    card.append(el("div", { class: s.llm.state === "ready" ? "ok" : "mut" }, "Local helper: " + (s.llm.label || "Ready") + ". " + (s.llm.message || "")));
-    if (practice) card.append(el("div", { class: "mut" }, "Replies are built in. Looks around still wait for Approve. Restart the app to use a real helper."));
+    card.append(el("div", { class: s.llm.state === "ready" ? "ok" : "mut" }, "AI helper: " + (s.llm.label || "Ready") + ". " + (s.llm.message || "")));
+    if (practice) card.append(el("div", { class: "mut" }, "Replies are built in. Looks around still wait for Approve. Open the app again to use a real helper."));
     else card.append(el("div", { class: "row" }, practiceButton()));
     if (s.llm.state === "error") card.append(el("div", { class: "mut" }, "If the helper program or its file is missing, practice mode lets you try the rest of the app."));
     return;
   }
-  if (!plan) { card.append(el("div", { class: "mut" }, "Checking your hardware...")); return; }
+  if (!plan) { card.append(el("div", { class: "mut" }, "Checking this computer...")); return; }
   if (plan.error) { card.append(el("div", { class: "bad" }, plan.error)); return; }
-  if (!plan.hardware || !plan.selection) { card.append(el("div", { class: "mut" }, "Hardware details are not available yet.")); return; }
+  if (!plan.hardware || !plan.selection) { card.append(el("div", { class: "mut" }, "Computer details are not available yet.")); return; }
   const hw = plan.hardware, g = hw.best_gpu, sel = plan.selection;
-  card.append(el("div", null, g ? "GPU: " + g.name + " - " + (g.vram_total_mb / 1024).toFixed(1) + " GB" + (g.vram_free_mb != null ? " (" + (g.vram_free_mb / 1024).toFixed(1) + " GB free)" : " (free memory unknown)") : "GPU: none detected"));
-  card.append(el("div", null, "RAM: " + (hw.ram.total_mb ? (hw.ram.total_mb / 1024).toFixed(0) + " GB" : "unknown") + "   Free disk: " + hw.free_disk_gb + " GB"));
+  card.append(el("div", null, g ? "Graphics card: " + g.name + " - " + (g.vram_total_mb / 1024).toFixed(1) + " GB" + (g.vram_free_mb != null ? " (" + (g.vram_free_mb / 1024).toFixed(1) + " GB free)" : " (free memory unknown)") : "Graphics card: none detected"));
+  card.append(el("div", null, "Memory: " + (hw.ram.total_mb ? (hw.ram.total_mb / 1024).toFixed(0) + " GB" : "unknown") + "   Free disk: " + hw.free_disk_gb + " GB"));
   if (!sel.pick) { card.append(el("div", { class: "warn" }, sel.reason)); }
   else {
     card.append(el("div", { class: "mut" }, "Recommended:"));
-    card.append(el("div", null, sel.pick.family + " " + sel.pick.quant + " - " + sel.pick.size_gb + " GB (" + sel.mode.replace("_", " ") + ")"));
+    card.append(el("div", null, sel.pick.family + " - " + sel.pick.size_gb + " GB"));
     card.append(el("div", { class: "mut" }, sel.reason));
   }
   (sel.warnings || []).forEach((w) => card.append(el("div", { class: "warn" }, w)));
   const dd = el("select", { id: "modelpick" });
-  dd.append(el("option", { value: "" }, sel.pick ? "Use the recommendation" : "Choose a model..."));
-  plan.all_models.forEach((m) => dd.append(el("option", { value: m.id }, m.family + " " + m.quant + " - " + m.size_gb + " GB (needs ~" + (m.min_vram_mb / 1024).toFixed(0) + " GB to fit fully)")));
+  dd.append(el("option", { value: "" }, sel.pick ? "Use the recommendation" : "Choose a helper..."));
+  plan.all_models.forEach((m) => dd.append(el("option", { value: m.id }, m.family + " - " + m.size_gb + " GB")));
   if (selModel) dd.value = selModel;
   dd.onchange = () => { selModel = dd.value || null; };
-  card.append(el("div", { class: "mut" }, "Or override:")); card.append(dd);
+  card.append(el("div", { class: "mut" }, "Or pick another:")); card.append(dd);
   const queued = s.pending.some((p) => p.action === "download_model");
   card.append(el("div", { class: "row" }, el("button", { disabled: queued ? "disabled" : null, onclick: async () => {
-    const id = dd.value || (sel.pick && sel.pick.id); if (!id) { addMsg("note", "Pick a model first."); return; }
-    try { await api("/api/setup/accept", { model_id: id }); addMsg("note", "Choice saved. Approve the download card to fetch it (SHA-256 is verified before use)."); } catch (e) { addMsg("note", e.message); }
+    const id = dd.value || (sel.pick && sel.pick.id); if (!id) { addMsg("note", "Pick a helper first."); return; }
+    try { await api("/api/setup/accept", { model_id: id }); addMsg("note", "Choice saved. Approve the download card to fetch it. The fingerprint is checked before use."); } catch (e) { addMsg("note", e.message); }
     modelKey = ""; refresh();
   } }, queued ? "Download card is waiting above" : "Accept and continue")));
   card.append(el("div", { class: "mut" }, "Nothing is downloaded until you click Approve on the download card."));
   card.append(el("div", { class: "row" }, practiceButton()));
-  card.append(el("div", { class: "mut" }, "Practice offline uses a built-in stand-in, so you can try the chat and Stage 1 with no model download."));
+  card.append(el("div", { class: "mut" }, "Practice offline uses a built-in stand-in, so you can try the chat and the first castle step with no helper download."));
 }
 
 // ---------- Free up GPU card (optional). Close = ask politely; Force only after 10 s plus a separate, explicit click. ----------
@@ -505,27 +524,27 @@ async function gpuScan() {
 async function gpuClose() {
   const pids = [...picked]; if (!pids.length) { gpu.msgs = ["Tick at least one app first."]; renderGpuCard(); return; }
   const r = await gpuCall("/api/gpu/close", { pids });
-  if (r) { gpu.msgs = r.results.map((x) => "PID " + x.pid + ": " + x.status.replace("_", " ") + " - " + x.detail); r.results.forEach((x) => { if (x.status === "close_requested" || x.status === "no_window") requestedAt.set(x.pid, Date.now()); }); }
+  if (r) { gpu.msgs = r.results.map((x) => { const it = (gpu.items || []).find((i) => i.pid === x.pid); return ((it && it.label) || "App") + ": " + String(x.status || "").replace("_", " ") + (x.detail ? " - " + x.detail : ""); }); r.results.forEach((x) => { if (x.status === "close_requested" || x.status === "no_window") requestedAt.set(x.pid, Date.now()); }); }
   renderGpuCard();
   setTimeout(gpuVram, 4000);
 }
 async function gpuVram() { const r = await gpuCall("/api/gpu/vram", {}); if (r) { gpu.vram_now = r.after_mb; renderGpuCard(); } }
 async function gpuForce(pid) {
   const r = await gpuCall("/api/gpu/force", { pid: pid, confirm_unsaved: true });
-  if (r) gpu.msgs = ["PID " + pid + ": " + r.status.replace("_", " ") + " - " + r.detail];
+  if (r) gpu.msgs = [String(r.status || "").replace("_", " ") + (r.detail ? " - " + r.detail : "")];
   forceArmed.delete(pid); renderGpuCard(); setTimeout(gpuVram, 3000);
 }
 function forceWait(pid) { const t = requestedAt.get(pid); return t ? Math.max(0, 10 - Math.floor((Date.now() - t) / 1000)) : null; }
 function renderGpuCard() {
-  const card = $("gpucard"); card.replaceChildren(el("h2", null, "Free up GPU (optional)"));
+  const card = $("gpucard"); card.replaceChildren(el("h2", null, "Free up graphics memory (optional)"));
   if (gpu.skipped) { card.append(el("div", { class: "mut" }, "Skipped.")); card.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => { gpu.skipped = false; renderGpuCard(); } }, "Show again"))); return; }
-  card.append(el("div", { class: "mut" }, "A local model runs faster with more free GPU memory. This lists apps using the GPU. You choose what to close; system, security and driver processes are never listed."));
+  card.append(el("div", { class: "mut" }, "The AI helper runs faster with more free graphics memory. This lists apps using the graphics card. You choose what to close; system, security and driver apps are never listed."));
   if (gpu.items) {
     if (!gpu.items.length) card.append(el("div", { class: "ok" }, "Nothing heavy found."));
     gpu.items.forEach((it) => {
       const cb = el("input", { type: "checkbox", id: "gp" + it.pid }); cb.checked = picked.has(it.pid);
       cb.onchange = () => { if (cb.checked) picked.add(it.pid); else picked.delete(it.pid); };
-      const line = el("div", null, cb, " " + it.label + " (PID " + it.pid + ")" + (it.vram_mb != null ? " - " + it.vram_mb + " MB" : "") + " [" + it.kinds.join(", ") + "]");
+      const line = el("div", null, cb, " " + it.label + (it.vram_mb != null ? " - " + (it.vram_mb / 1024).toFixed(1) + " GB" : ""));
       card.append(line);
       it.notes.forEach((n) => card.append(el("div", { class: "mut" }, n)));
       if (requestedAt.has(it.pid)) {
@@ -539,11 +558,11 @@ function renderGpuCard() {
     });
   }
   const row = el("div", { class: "row" });
-  row.append(el("button", { class: "secondary", disabled: gpu.busy ? "disabled" : null, onclick: gpuScan }, gpu.items ? "Rescan" : "Scan for GPU apps"));
+  row.append(el("button", { class: "secondary", disabled: gpu.busy ? "disabled" : null, onclick: gpuScan }, gpu.items ? "Look again" : "Look for heavy apps"));
   if (gpu.items && gpu.items.length) row.append(el("button", { onclick: gpuClose }, "Close selected"));
   row.append(el("button", { class: "secondary", onclick: () => { gpu.skipped = true; renderGpuCard(); } }, "Skip"));
   card.append(row);
-  if (gpu.vram_before != null || gpu.vram_now != null) { const d = (gpu.vram_now != null && gpu.vram_before != null) ? gpu.vram_now - gpu.vram_before : null; card.append(el("div", null, "Free GPU memory: before " + fmtMb(gpu.vram_before) + " \u2192 now " + fmtMb(gpu.vram_now) + (d != null && d !== 0 ? " (" + (d > 0 ? "+" : "") + (d / 1024).toFixed(1) + " GB)" : ""))); }
+  if (gpu.vram_before != null || gpu.vram_now != null) { const d = (gpu.vram_now != null && gpu.vram_before != null) ? gpu.vram_now - gpu.vram_before : null; card.append(el("div", null, "Free graphics memory: before " + fmtMb(gpu.vram_before) + " \u2192 now " + fmtMb(gpu.vram_now) + (d != null && d !== 0 ? " (" + (d > 0 ? "+" : "") + (d / 1024).toFixed(1) + " GB)" : ""))); }
   gpu.msgs.forEach((m) => card.append(el("div", { class: "mut" }, m)));
 }
 setInterval(() => { document.querySelectorAll("button[data-pid]").forEach((b) => { const w = forceWait(parseInt(b.getAttribute("data-pid"), 10)); b.disabled = w > 0; b.textContent = w > 0 ? "Force close (in " + w + "s)" : "Force close"; }); }, 1000);

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.4/HomeCastle-Setup-0.1.4.exe"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Download%20Home%20Castle%20for%20Windows-.exe-2ea44f?style=for-the-badge" alt="Download Home Castle for Windows (.exe)"></a>
+  <a href="https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.5/HomeCastle-Setup-0.1.5.exe"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Download%20Home%20Castle%20for%20Windows-.exe-2ea44f?style=for-the-badge" alt="Download Home Castle for Windows (.exe)"></a>
 </p>
 
 <p align="center"><sub>Windows 11 · Free · Nothing changes without your OK</sub></p>

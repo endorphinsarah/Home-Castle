@@ -56,17 +56,17 @@ def describe_diff(diff: dict | None, name_of=None) -> dict:
                 "lines": [], "counts": {"new": 0, "missing": 0, "port_changes": 0, "ip_changes": 0}}
     lines = []
     for d in diff["new"]:
-        lines.append(f"New device: {name_of(d['ip'], d['mac'], d.get('vendor'))} at {d['ip']}. Is it yours?")
+        lines.append(f"New device: {name_of(d['ip'], d['mac'], d.get('vendor'))}. Is it yours?")
     for d in diff["missing"]:
-        lines.append(f"Not seen this time: {name_of(d['ip'], d['mac'], d.get('vendor'))} (was at {d['ip']}). It may just be switched off.")
+        lines.append(f"Not seen this time: {name_of(d['ip'], d['mac'], d.get('vendor'))}. It may just be switched off.")
     for c in diff["port_changes"]:
         nm = name_of(c["ip"], c.get("mac"), None)
         if c["opened"]:
-            lines.append(f"{nm} ({c['ip']}) now has new open ports: {', '.join(c['opened'])}. They were not open last time.")
+            lines.append(f"{nm} now has new open doors. They were not open last time.")
         if c["closed"]:
-            lines.append(f"{nm} ({c['ip']}) no longer has these ports open: {', '.join(c['closed'])}.")
+            lines.append(f"{nm} no longer has some doors open.")
     for c in diff["ip_changes"]:
-        lines.append(f"A device moved from {c['was']} to {c['now']}. This is normal when a router hands out new addresses.")
+        lines.append("A device got a new home address. This is normal when a router hands out new addresses.")
     counts = {"new": len(diff["new"]), "missing": len(diff["missing"]), "port_changes": len(diff["port_changes"]), "ip_changes": len(diff["ip_changes"])}
     if not lines:
         head = "Nothing changed since last time."
@@ -77,7 +77,7 @@ def describe_diff(diff: dict | None, name_of=None) -> dict:
         if counts["missing"]:
             bits.append(f"{counts['missing']} not seen")
         if counts["port_changes"]:
-            bits.append(f"{counts['port_changes']} with changed ports")
+            bits.append(f"{counts['port_changes']} with changed doors")
         if counts["ip_changes"] and not bits:
             bits.append("only address changes")
         head = "Since last time: " + ", ".join(bits) + "."

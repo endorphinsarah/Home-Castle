@@ -172,7 +172,7 @@ def test_accept_creates_pending_download_card_and_downloads_nothing_until_approv
     b, s, downloads = srv
     st, _, out = call(s, "POST", "/api/setup/accept", {"model_id": "inkling-cyber-iq4-nl"}, H)
     j = json.loads(out)
-    assert st == 200 and j["proposal"]["action"] == "download_model" and "huggingface.co" in j["proposal"]["command"] and "SHA-256" in j["proposal"]["command"]
+    assert st == 200 and j["proposal"]["action"] == "download_model" and "huggingface.co" in j["proposal"]["command"] and "fingerprint" in j["proposal"]["command"]
     time.sleep(0.2)
     assert downloads == []                                   # nothing happened without the click
     b.approve(j["proposal"]["id"])

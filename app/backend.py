@@ -4,7 +4,7 @@ Trust model (the thing this file exists to enforce):
   * The model is UNTRUSTED text. It can only suggest an action NAME from ALLOWED_ACTIONS. It never supplies flags,
     targets, paths or commands. This file builds the scan plan from code.
   * Nothing runs until a human clicks Approve on a card that shows what will happen. One click = one step.
-  * The subnet is detected from the active adapter, must be RFC1918, and must be typed back by the human.
+  * The home network is detected from the active private connection, must be RFC1918, and is pinned after one click.
   * Stage order is enforced here, not by the model.
 """
 from __future__ import annotations
@@ -69,11 +69,11 @@ class ActionSpec:
 ALLOWED_ACTIONS: dict[str, ActionSpec] = {
     "inventory_discovery": ActionSpec("inventory_discovery", "Look around my home network", 1, (), "scan", True),
     "inventory_ports": ActionSpec("inventory_ports", "Check common doors on the devices we found", 1, ("inventory_discovery",), "scan", True),
-    "download_model": ActionSpec("download_model", "Download the local model", 0, (), "setup", False),
+    "download_model": ActionSpec("download_model", "Download the AI helper", 0, (), "setup", False),
     # On-demand, user-initiated only (never proposed by the model, never in the automatic order):
-    "verify_check": ActionSpec("verify_check", "Re-check one item (one device, one port)", 1, ("inventory_ports",), "scan", False),
-    "schedule_reminder": ActionSpec("schedule_reminder", "Create a re-scan reminder (Windows Task Scheduler)", 0, (), "setup", False),
-    "remove_reminder": ActionSpec("remove_reminder", "Remove the re-scan reminder", 0, (), "setup", False),
+    "verify_check": ActionSpec("verify_check", "Re-check one item on one device", 1, ("inventory_ports",), "scan", False),
+    "schedule_reminder": ActionSpec("schedule_reminder", "Create a look-around reminder", 0, (), "setup", False),
+    "remove_reminder": ActionSpec("remove_reminder", "Remove the look-around reminder", 0, (), "setup", False),
 }
 ON_DEMAND = {"verify_check", "schedule_reminder", "remove_reminder"}
 ALLOWED_ARGS = {"verify_check": {"finding_id"}, "schedule_reminder": {"every_days", "time"}}
@@ -118,7 +118,7 @@ def check_scan_plan(plan: dict, net, action: str, discovered: list[str] | None =
         raise PolicyError("Refusing: the waiting step was changed.")
     scanmod.require_rfc1918_net(net)
     if plan.get("cidr") != str(net):
-        raise PolicyError("Refusing: the only target allowed is the confirmed subnet.")
+        raise PolicyError("Refusing: the only place allowed is your confirmed home network.")
     targets = list(plan.get("targets") or [])
     ports = list(plan.get("ports") or [])
     if action == "inventory_discovery":
@@ -134,7 +134,7 @@ def check_scan_plan(plan: dict, net, action: str, discovered: list[str] | None =
         if not clean or any(ip not in allowed for ip in clean):
             raise PolicyError("Refusing: door checks may only use devices found on this home network.")
         if ports != list(scanmod.HOME_PORTS):
-            raise PolicyError("Refusing: door checks may only use the built-in home port list.")
+            raise PolicyError("Refusing: door checks may only use the built-in home door list.")
         return
     if action == "verify_check":
         if len(clean) != 1 or len(ports) != 1 or not (1 <= int(ports[0]) <= 65535):
@@ -425,20 +425,41 @@ class Backend:
             return {"status": "no_network", "reasons": [], "saved": self.homenet.load(), "current": None, "plain": errmod.CATALOG["no_network"]["message"]}
         res = self.homenet.check(netident.identity(cand, self._ssid(), self._arp()))
         res["plain"] = netident.explain_mismatch(res) if res["status"] == "mismatch" else (
-            "Matches the home network you saved." if res["status"] == "match" else "No home network saved yet. The first one you confirm is saved.")
+            "This is your saved home network." if res["status"] == "match" else "The first home network you confirm is saved. After that, Home Castle stays locked to it.")
         return res
+
+    def _is_private_candidate(self, cand: dict) -> bool:
+        try:
+            parse_locked_network(cand.get("cidr") or "", self.cfg["scan"]["min_prefix_length"], self.cfg["scan"]["max_prefix_length"])
+            return True
+        except (ScopeError, TypeError, ValueError):
+            return False
+
+    def private_candidates(self) -> list[dict]:
+        return [c for c in self.candidates if self._is_private_candidate(c)]
+
+    def home_connections(self) -> list[dict]:
+        ssid = self._ssid()
+        return [{"index": c["index"], "label": netident.plain_connection_label(c, ssid)} for c in self.private_candidates()]
+
+    def _assert_no_vpn(self) -> None:
+        vpn = self._vpn()
+        if vpn:
+            diaglog.log("WARN", "vpn_detected", adapters=",".join(vpn))
+            raise PolicyError("Please pause your VPN while checking your home network.")
 
     def _assert_same_network(self) -> None:
         """Before every scan: the PC must still be on the network that was confirmed (Wi-Fi changed? VPN-only? moved?)."""
+        self._assert_no_vpn()
         li = self._locked_ident
         if li is None:
             return
         fresh = self.candidates if not self._detect_live else netinfo.detect_subnets()
         if not any(c["cidr"] == str(self.locked_net) for c in fresh):
-            raise PolicyError("This PC is on a different network than the one you confirmed, so I will not scan. Reconnect to your home network and restart the app.")
+            raise PolicyError("Home Castle stays locked to your home network. This PC is on a different network now, so I will not look around. Reconnect to your home network and open the app again.")
         now = self._ssid_fn()
         if li.get("ssid") and now and now != li["ssid"]:
-            raise PolicyError(f"You are now on a different network ('{now}' instead of '{li['ssid']}'), so I will not scan. Reconnect and restart the app.")
+            raise PolicyError(f"Home Castle stays locked to your home network. You are now on '{now}' instead of '{li['ssid']}', so I will not look around. Reconnect and open the app again.")
 
     def _expire(self) -> None:
         now = self.clock()
@@ -459,30 +480,55 @@ class Backend:
             out.append(n)
         return out
 
-    # ----- subnet gate -----
-    def confirm_subnet(self, index: int, typed: str) -> dict:
+    # ----- home network gate -----
+    def _pick_home_candidate(self, index: int | None) -> dict:
+        private = self.private_candidates()
+        if not self.candidates:
+            raise PolicyError("No home network was found. Connect this PC to your home Wi-Fi or cable, then open the app again.")
+        if not private:
+            diaglog.log("WARN", "subnet_rejected", error="no private home network among active connections")
+            raise PolicyError("This doesn't look like a private home network.")
+        if index is None:
+            if len(private) == 1:
+                return private[0]
+            raise PolicyError("Please pick which home connection you are using.")
+        cand = next((c for c in self.candidates if c["index"] == int(index)), None)
+        if cand is None:
+            raise PolicyError("Please pick one of the home connections shown.")
+        if not self._is_private_candidate(cand):
+            try:
+                parse_locked_network(cand.get("cidr") or "", self.cfg["scan"]["min_prefix_length"], self.cfg["scan"]["max_prefix_length"])
+            except ScopeError as e:
+                diaglog.log("WARN", "subnet_rejected", error=str(e), cidr=cand.get("cidr"))
+            raise PolicyError("This doesn't look like a private home network.")
+        return cand
+
+    def confirm_home(self, index: int | None = None, replace_home: bool = False) -> dict:
+        """One-click pin of the detected private home network. No typing. VPN and public networks are refused."""
         with self.lock:
             if self.locked_net is not None:
-                raise PolicyError("Subnet is already confirmed for this session. Restart the app to change it.")
-            cand = next((c for c in self.candidates if c["index"] == index), None)
-            if cand is None:
-                raise PolicyError("Pick one of the detected adapters.")
+                raise PolicyError("Your home network is already confirmed for this visit. Open the app again to change it.")
+            self._assert_no_vpn()
+            cand = self._pick_home_candidate(index)
             try:
                 net = parse_locked_network(cand["cidr"], self.cfg["scan"]["min_prefix_length"], self.cfg["scan"]["max_prefix_length"])
             except ScopeError as e:
-                diaglog.log("WARN", "subnet_rejected", error=str(e))
-                raise PolicyError(f"Refusing: {e}") from None
-            if typed != str(net):
-                raise PolicyError(f"What you typed does not match. Type exactly: {net}")
+                diaglog.log("WARN", "subnet_rejected", error=str(e), cidr=cand.get("cidr"))
+                raise PolicyError("This doesn't look like a private home network.") from None
             ident = netident.identity(cand, self._ssid_fn(), self._arp())
             res = self.homenet.check(ident)
             saved_now = False
             if res["status"] == "mismatch":
-                msg = netident.explain_mismatch(res)
-                self._ledger("home_network_refused", reason=msg)
-                diaglog.log("WARN", "home_network_mismatch", cidr=ident.get("cidr"))
-                raise PolicyError(msg)
-            if res["status"] == "unsaved":
+                if not replace_home:
+                    msg = netident.explain_mismatch(res)
+                    self._ledger("home_network_refused", reason=msg)
+                    diaglog.log("WARN", "home_network_mismatch", cidr=ident.get("cidr"))
+                    raise PolicyError(msg)
+                self.homenet.save(ident)
+                saved_now = True
+                self._ledger("home_network_saved", cidr=ident["cidr"], ssid=ident.get("ssid"), automatic_on_first_confirm=False)
+                self._net_cache.clear()
+            elif res["status"] == "unsaved":
                 self.homenet.save(ident)
                 saved_now = True
                 self._ledger("home_network_saved", cidr=ident["cidr"], ssid=ident.get("ssid"), automatic_on_first_confirm=True)
@@ -496,51 +542,38 @@ class Backend:
             except OSError as e:
                 diaglog.exception("run_folder_write_failed", e, path=str(self.run_dir))
                 raise
-            self._ledger("subnet_confirmed", cidr=str(net), adapter=cand["alias"], typed_confirmation=True)
-            vpn = self._vpn()
-            if vpn:
-                diaglog.log("WARN", "vpn_detected", adapters=",".join(vpn))
-            return {"cidr": str(net), "home_saved_now": saved_now, "vpn": vpn,
-                    "warning": ("A VPN looks active (" + ", ".join(vpn) + "). Home devices may be unreachable; turn it off for a complete result.") if vpn else None}
+            label = netident.plain_connection_label(cand, ident.get("ssid") or self._ssid())
+            self._ledger("subnet_confirmed", cidr=str(net), adapter=cand["alias"], typed_confirmation=False, one_click=True, label=label)
+            diaglog.log("INFO", "home_network_confirmed", cidr=str(net), adapter=cand.get("alias"), gateway=cand.get("gateway"), label=label)
+            return {"cidr": str(net), "home_saved_now": saved_now, "label": label, "vpn": [], "warning": None}
 
-    def save_home(self, index: int, typed: str) -> dict:
-        """Replace the saved home network. Needs the same typed confirmation, and only before the session's subnet is locked."""
-        with self.lock:
-            if self.locked_net is not None:
-                raise PolicyError("Restart the app to change your home network.")
-            cand = next((c for c in self.candidates if c["index"] == index), None)
-            if cand is None:
-                raise PolicyError("Pick one of the detected adapters.")
-            try:
-                net = parse_locked_network(cand["cidr"], self.cfg["scan"]["min_prefix_length"], self.cfg["scan"]["max_prefix_length"])
-            except ScopeError as e:
-                raise PolicyError(f"Refusing: {e}") from None
-            if typed != str(net):
-                raise PolicyError(f"What you typed does not match. Type exactly: {net}")
-            ident = netident.identity(cand, self._ssid_fn(), self._arp())
-            saved = self.homenet.save(ident)
-            self._net_cache.clear()
-            self._ledger("home_network_saved", cidr=ident["cidr"], ssid=ident.get("ssid"), automatic_on_first_confirm=False)
-            return {"saved": saved}
+    def confirm_subnet(self, index: int, typed: str | None = None) -> dict:
+        """Compatibility wrapper: typing is no longer required. Extra typed text is ignored after the private-network check."""
+        return self.confirm_home(index)
+
+    def save_home(self, index: int | None = None, typed: str | None = None) -> dict:
+        """Replace the saved home network with one click, then pin it. Only before this visit is locked."""
+        return self.confirm_home(index, replace_home=True)
 
     # ----- proposals -----
     def _plain(self, action: str, **kw) -> str:
         if action == "inventory_discovery":
-            return (f"Look around my home network ({self.locked_net}). Home Castle will find devices that are awake "
+            return ("Look around my home network. Home Castle will find devices that are awake "
                     "and note their names when it can. It only looks. It changes nothing on any device.")
         if action == "inventory_ports":
             return (f"Politely check which common doors answer on the {kw.get('n', 'found')} devices found. "
-                    "Read-only. No passwords are tried and nothing is changed.")
+                    "It only looks. No passwords are tried and nothing is changed.")
         if action == "verify_check":
-            return f"Re-check just one door (port {kw['port']}) on one device ({kw['ip']}) to see whether it is still open. Nothing else is touched."
+            who = kw.get("name") or "this device"
+            return f"Re-check just one door on {who} to see whether it is still open. Nothing else is touched."
         if action == "download_model":
-            return (f"Download the local AI model once (about {kw.get('gb')} GB) from {kw.get('host')} and check its fingerprint before using it. "
-                    "This is the only time the app uses the internet. Nothing is scanned.")
+            return (f"Download the AI helper once (about {kw.get('gb')} GB) from {kw.get('host')} and check its fingerprint before using it. "
+                    "This is the only time the app uses the internet. Nothing is looked at on your network.")
         if action == "schedule_reminder":
-            return (f"Add a Windows Task Scheduler entry that opens this app every {kw['days']} days at {kw['time']} to show a reminder message. "
-                    "It never scans by itself. You can remove it anytime.")
+            return (f"Add a Windows reminder that opens this app every {kw['days']} days at {kw['time']} to show a message. "
+                    "It never looks around by itself. You can remove it anytime.")
         if action == "remove_reminder":
-            return "Remove the re-scan reminder from Windows Task Scheduler."
+            return "Remove the look-around reminder from Windows."
         return ""
 
     def _exe_cmd(self) -> tuple[str, str]:
@@ -553,10 +586,10 @@ class Backend:
         spec = ALLOWED_ACTIONS.get(action)
         if spec is None:
             if action in FUTURE_ACTIONS:
-                raise PolicyError(f"'{action}' belongs to a later stage and is not available in this PoC. Only Stage 1 inventory exists.")
+                raise PolicyError("That step belongs to a later castle stage and is not ready yet. Only finding devices is available today.")
             raise PolicyError(f"'{action}' is not an allowed action.")
         if origin == "model" and not spec.model_may_propose:
-            raise PolicyError(f"The model may not propose '{action}'.")
+            raise PolicyError("The AI helper may not suggest that step.")
         if not isinstance(args, dict):
             raise PolicyError("Arguments must be an object.")
         extra = set(args) - ({"cidr"} | ALLOWED_ARGS.get(action, set()))
@@ -564,12 +597,12 @@ class Backend:
             raise PolicyError(f"Refusing: unexpected argument(s) {sorted(extra)}. The app builds all flags and targets itself.")
         if spec.kind == "scan":
             if self.locked_net is None:
-                raise PolicyError("Confirm your subnet first (type it in the box).")
+                raise PolicyError("Confirm your home network first with the button on the right.")
             if "cidr" in args and args["cidr"] != str(self.locked_net):
-                raise PolicyError(f"Refusing: proposed subnet '{args['cidr']}' is not the confirmed subnet {self.locked_net}.")
+                raise PolicyError("Refusing: that suggestion is not your confirmed home network.")
             self._assert_same_network()
         elif "cidr" in args:
-            raise PolicyError("That action takes no subnet.")
+            raise PolicyError("That action does not use a home network.")
         if action in self.done:
             raise PolicyError(f"'{action}' already ran in this session.")
         missing = [r for r in spec.requires if r not in self.done]
@@ -595,12 +628,12 @@ class Backend:
         if action == "inventory_discovery":
             plan = build_scan_plan(action, self.locked_net)
             check_scan_plan(plan, self.locked_net, action)
-            targets = [f"{self.locked_net} ({self.locked_net.num_addresses} addresses)"]
-            display = f"Look around my home network ({self.locked_net})"
+            targets = ["your home network"]
+            display = "Look around my home network"
             plain = self._plain(action)
         elif action == "inventory_ports":
             if not self.discovered:
-                raise PolicyError("Discovery found no hosts to scan.")
+                raise PolicyError("No devices were found to check yet.")
             targets = require_targets(self.locked_net, self.discovered)
             plan = build_scan_plan(action, self.locked_net, targets)
             check_scan_plan(plan, self.locked_net, action, self.discovered)
@@ -609,15 +642,16 @@ class Backend:
         elif action == "verify_check":
             plan = build_scan_plan(action, self.locked_net, single=(finding["device_ip"], finding["port"]))
             check_scan_plan(plan, self.locked_net, action, self.discovered)
-            targets = [f"{finding['device_ip']}:{finding['port']}"]
-            display = f"Re-check one door on {finding['device_ip']}"
-            plain = self._plain(action, ip=finding["device_ip"], port=finding["port"])
+            who = self._name_of(finding["device_ip"], finding.get("device_mac"), finding.get("title") or "this device")
+            targets = [who]
+            display = f"Re-check one door on {who}"
+            plain = self._plain(action, ip=finding["device_ip"], port=finding["port"], name=who)
             meta = {"finding_id": finding["id"], "title": finding["title"]}
         elif action == "download_model":
             info = self.llm_mgr.download_info()
             if not info:
-                raise PolicyError("No model download is needed.")
-            display = f"Download {info['file']} (~{info['size_gb']} GB) from {info['host']}, then verify SHA-256 {info['sha256'][:16]}... before use"
+                raise PolicyError("No AI helper download is needed.")
+            display = f"Download the AI helper (~{info['size_gb']} GB) from {info['host']}, then check its fingerprint before use"
             targets = [info["host"]]
             plain = self._plain(action, gb=info["size_gb"], host=info["host"])
         elif action == "schedule_reminder":
@@ -634,14 +668,14 @@ class Backend:
             xml.write_text(remmod.build_task_xml(cmd, cargs, days, tm), encoding="utf-16")
             argv = remmod.create_argv(xml)
             remmod.check_argv(argv, self.data_dir)
-            display = subprocess.list2cmdline(argv)
+            display = f"Create a look-around reminder every {days} days at {tm}"
             targets = [remmod.TASK_NAME]
             plain = self._plain(action, days=days, time=tm)
-            meta = {"every_days": days, "time": tm, "xml": str(xml)}
+            meta = {"every_days": days, "time": tm, "xml": str(xml), "command": subprocess.list2cmdline(argv)}
         else:  # remove_reminder
             argv = remmod.delete_argv()
             remmod.check_argv(argv, self.data_dir)
-            display = subprocess.list2cmdline(argv)
+            display = "Remove the look-around reminder"
             targets = [remmod.TASK_NAME]
             plain = self._plain(action)
         scan_mode = self.mode if spec.kind == "scan" else "setup"
@@ -694,7 +728,7 @@ class Backend:
             spec = ALLOWED_ACTIONS[p.action]
             if spec.kind == "scan":
                 if self.locked_net is None:
-                    raise PolicyError("Subnet not confirmed.")
+                    raise PolicyError("Confirm your home network first.")
                 if p.action in self.done or any(r not in self.done for r in spec.requires):
                     raise PolicyError("Out of order.")
                 self._assert_same_network()
@@ -709,7 +743,7 @@ class Backend:
             self._ledger("proposal_approved", id=pid, action=p.action, elevated=bool(elevated), command=p.display)
             if spec.kind == "setup":
                 if p.action == "download_model":
-                    self._start_job("Downloading model", lambda: self._do_download(p))
+                    self._start_job("Downloading the AI helper", lambda: self._do_download(p))
                 else:
                     self._start_job(spec.title, lambda: self._do_reminder(p))
             else:
@@ -791,7 +825,7 @@ class Backend:
         cp = runner(p.argv, capture_output=True, text=True, timeout=60, shell=False)
         if cp.returncode != 0:
             p.status = "error"
-            raise PolicyError("Windows Task Scheduler refused: " + ((cp.stderr or cp.stdout or "")[:200]))
+            raise PolicyError("Windows could not create or remove the reminder.")
         on = p.action == "schedule_reminder"
         self.settings.set_reminder(enabled=on, **({"every_days": p.meta["every_days"], "time": p.meta["time"]} if on else {}))
         self._ledger("reminder_enabled" if on else "reminder_removed")
@@ -927,7 +961,7 @@ class Backend:
         wrote_model = False
         client = self.llm_mgr.client
         if self.cfg.get("auto_summarize", True) and client is not None and getattr(client, "name", "") != "stub":
-            self.job["label"] = "Writing summary with the local model"
+            self.job["label"] = "Writing a summary with the AI helper"
             try:
                 self._summarize()
                 wrote_model = True
@@ -961,7 +995,7 @@ class Backend:
     def _summarize(self) -> None:
         client = self.llm_mgr.client
         if client is None:
-            raise PolicyError("The local model is not ready.")
+                raise PolicyError("The AI helper is not ready.")
         if hasattr(self.llm_mgr, "touch"):
             self.llm_mgr.touch()
         tpl = (self.app_dir / "prompts" / "stage1-summarize.md").read_text(encoding="utf-8")
@@ -990,10 +1024,10 @@ class Backend:
     def summarize(self) -> None:
         with self.lock:
             if not self.inventory:
-                raise PolicyError("Run discovery first.")
+                raise PolicyError("Find devices first.")
             if self.job.get("status") == "running":
                 raise PolicyError("Another step is still running.")
-            self._start_job("Writing summary with the local model", self._summarize)
+            self._start_job("Writing a summary with the AI helper", self._summarize)
 
     # ----- chat -----
     def chat(self, text: str) -> dict:
@@ -1009,9 +1043,9 @@ class Backend:
         if client is None:
             if getattr(self.llm_mgr, "state", "") == "unloaded" and hasattr(self.llm_mgr, "ensure_loaded"):
                 self.llm_mgr.ensure_loaded()
-                reply = "The model was asleep to save memory. I am waking it now; ask again in a moment. The Next step button works meanwhile."
+                reply = "The AI helper was resting to save memory. I am waking it now; ask again in a moment. The Next step button works meanwhile."
             else:
-                reply = f"The local model is not ready ({self.llm_mgr.message}). You can still use the 'Next step' button."
+                reply = "The AI helper is not ready yet. You can still use the Next step button."
         else:
             if hasattr(self.llm_mgr, "touch"):
                 self.llm_mgr.touch()
@@ -1025,7 +1059,7 @@ class Backend:
                 raw = client.chat(msgs, json_mode=True, max_tokens=700)
             except llmmod.LLMError as e:
                 raw = ""
-                reply = f"Model error: {e}"
+                reply = "The AI helper had a problem answering. You can still use Next step."
                 diaglog.log("ERROR", "llm_chat_failed", error=str(e)[:300])
             parsed = llmmod.parse_model_json(raw)
             if parsed:
@@ -1039,7 +1073,7 @@ class Backend:
             with self.lock:
                 try:
                     if not isinstance(action, dict) or not isinstance(action.get("name"), str):
-                        raise PolicyError("The model's action was not in the expected shape.")
+                        raise PolicyError("The AI helper's suggestion was not in the expected shape.")
                     proposal = self._make_proposal(action["name"], action.get("args") or {}, "model").view(self.clock())
                 except PolicyError as e:
                     notes.append(f"The app refused the model's suggested action: {e}")
@@ -1097,7 +1131,7 @@ class Backend:
             model_detail = "Ready."
         return [
             {"id": "webview2", "ok": w2 is not False, "label": "Window support",
-             "detail": {True: "Ready.", False: "Windows needs Microsoft Edge WebView2 to show this window. Windows 11 usually already has it.", None: "Not checked on this system."}[w2],
+             "detail": {True: "Ready.", False: "Windows needs a Microsoft window helper to show this app. Windows 11 usually already has it.", None: "Not checked on this system."}[w2],
              "link": "https://developer.microsoft.com/microsoft-edge/webview2/" if w2 is False else None},
             {"id": "model", "ok": model_ok or self.llm_mgr.state in ("needs_setup", "model_missing", "starting", "unloaded"), "label": "Local helper",
              "detail": model_detail, "link": None},
@@ -1110,7 +1144,7 @@ class Backend:
         s = self.locked_net is not None
         return [
             {"id": "setup", "label": "Home network finder ready", "status": "done"},
-            {"id": "subnet", "label": "Confirm your home network", "status": st(s, not s)},
+            {"id": "home", "label": "Confirm your home network", "status": st(s, not s)},
             {"id": "discovery", "label": "Find devices", "status": st("inventory_discovery" in self.done, s and "inventory_discovery" not in self.done)},
             {"id": "ports", "label": "Check common doors",
              "status": st("inventory_ports" in self.done, "inventory_discovery" in self.done and "inventory_ports" not in self.done)},
@@ -1124,13 +1158,13 @@ class Backend:
         has_prev = bool(self.diff and self.diff.get("has_previous"))
         later = "Coming in a later version"
         return [
-            {"n": 1, "id": "inventory", "label": "Inventory", "status": "done" if inv_done else "current", "hint": "Find what is on your network"},
-            {"n": 2, "id": "exposures", "label": "Exposures", "status": "locked", "hint": later},
-            {"n": 3, "id": "segmentation", "label": "Segmentation", "status": "locked", "hint": later},
-            {"n": 4, "id": "config", "label": "Config hardening", "status": "locked", "hint": later},
-            {"n": 5, "id": "verification", "label": "Verification", "status": "locked", "hint": "One-item re-checks already work on each finding"},
-            {"n": 6, "id": "differential", "label": "Differential", "status": "done" if (inv_done and has_prev) else "locked",
-             "hint": "What changed since last time" if has_prev else "Needs a second run to compare"},
+            {"n": 1, "id": "inventory", "label": "Find devices", "status": "done" if inv_done else "current", "hint": "See what is on your home network"},
+            {"n": 2, "id": "exposures", "label": "Patch holes", "status": "locked", "hint": later},
+            {"n": 3, "id": "segmentation", "label": "Inner walls", "status": "locked", "hint": later},
+            {"n": 4, "id": "config", "label": "Strengthen the gate", "status": "locked", "hint": later},
+            {"n": 5, "id": "verification", "label": "Walk the walls", "status": "locked", "hint": "You can already re-check one item at a time"},
+            {"n": 6, "id": "differential", "label": "Keep watch", "status": "done" if (inv_done and has_prev) else "locked",
+             "hint": "Compare before and after" if has_prev else "Come back later to compare"},
         ]
 
     # ----- names, status, chips -----
@@ -1179,12 +1213,18 @@ class Backend:
                  "model_missing": "Helper not downloaded", "error": "Helper problem"}.get(st, "Helper status unknown")
         net = self._cached("netblock", lambda: self.home_status())
         cand = self._cand_for_status()
-        downloading = self.job.get("status") == "running" and self.job.get("label") == "Downloading model"
+        downloading = self.job.get("status") == "running" and self.job.get("label") == "Downloading the AI helper"
+        connections = self.home_connections()
+        plain_label = connections[0]["label"] if len(connections) == 1 else (
+            next((c["label"] for c in connections if cand and c["index"] == cand.get("index")), None) if connections else None)
+        if not plain_label and cand:
+            plain_label = netident.plain_connection_label(cand, (net.get("current") or {}).get("ssid") or self._ssid())
         out = {"model": {"dot": dot, "label": label, "state": st, "can_restart": hasattr(self.llm_mgr, "restart")},
                "tools": {"scanner": "builtin", "mode": "Built-in home network finder"},
                "network": {"ssid": (net.get("current") or {}).get("ssid"), "cidr": (cand or {}).get("cidr"), "adapter": (cand or {}).get("alias"),
+                           "label": plain_label, "connections": connections, "private": bool(connections),
                            "home": {"status": net["status"], "reasons": net.get("reasons", []), "plain": net.get("plain")}, "vpn": self._vpn()},
-               "offline": {"offline": not downloading, "label": "Offline: nothing leaves this PC" if not downloading else "Online: downloading the model (the only time the internet is used)"}}
+               "offline": {"offline": not downloading, "label": "Offline: nothing leaves this PC" if not downloading else "Online: downloading the AI helper (the only time the internet is used)"}}
         if st == "error":
             out["model"]["friendly"] = errmod.friendly(msg)
         return out
@@ -1248,7 +1288,7 @@ class Backend:
             tpl = (self.app_dir / "prompts" / "finding-explain.md").read_text(encoding="utf-8")
             try:
                 text = findmod.clean_model_text(client.chat([{"role": "user", "content": findmod.explain_prompt(tpl, f, name, level)}], json_mode=False, max_tokens=300))
-                source = "local model" if text else "built-in"
+                source = "AI helper" if text else "built-in"
             except llmmod.LLMError:
                 text = ""
         return {"finding_id": fid, "text": text or f["simple"], "source": source if text else "built-in"}
@@ -1282,7 +1322,7 @@ class Backend:
     def model_restart(self) -> dict:
         fn = getattr(self.llm_mgr, "restart", None)
         if fn is None:
-            raise PolicyError("This model backend cannot be restarted from here.")
+            raise PolicyError("This AI helper cannot be restarted from here.")
         fn()
         return {"state": self.llm_mgr.state}
 
@@ -1338,7 +1378,8 @@ class Backend:
                 job["friendly"] = errmod.friendly(job.get("error"))
             findings_now = list(self.findings)
         return {"setup": self.setup_checks(), "stages": self.stages(), "steps": self.steps(), "candidates": self.candidates,
-                "locked_subnet": str(self.locked_net) if self.locked_net else None, "mode": self.mode,
+                "home_connections": self.home_connections(),
+                "locked_subnet": str(self.locked_net) if self.locked_net else None, "home_confirmed": self.locked_net is not None, "mode": self.mode,
                 "allowed_now": self.allowed_now(False), "pending": pend, "job": job, "summary": self.summary,
                 "inventory": ann, "diff": self.diff, "changes": histmod.describe_diff(self.diff, self._name_of), "findings": findings_now,
                 "spotlight": self.devices.spotlight(ann), "run_dir": str(self.run_dir) if self.run_dir else None,
@@ -1491,8 +1532,9 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
                                 "client_" + event, detail=detail)
                     return self._json(200, {"ok": True})
                 try:
-                    if path == "/api/subnet":
-                        return self._json(200, b.confirm_subnet(int(body.get("index", 0)), str(body.get("typed", ""))))
+                    if path in ("/api/home/confirm", "/api/subnet"):
+                        idx = body.get("index", None)
+                        return self._json(200, b.confirm_home(None if idx is None else int(idx), bool(body.get("replace_home", False))))
                     if path == "/api/chat":
                         return self._json(200, b.chat(str(body.get("message", ""))))
                     if path == "/api/next":
@@ -1528,7 +1570,8 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
                     if path == "/api/device":
                         return self._json(200, b.device_update(str(body.get("key", "")), body.get("nickname"), body.get("type"), body.get("known")))
                     if path == "/api/home/save":
-                        return self._json(200, b.save_home(int(body.get("index", 0)), str(body.get("typed", ""))))
+                        idx = body.get("index", None)
+                        return self._json(200, b.save_home(None if idx is None else int(idx)))
                     if path == "/api/explain":
                         return self._json(200, b.explain(str(body.get("finding_id", "")), "simpler" if body.get("level") != "plain" else "plain"))
                     if path == "/api/verify":

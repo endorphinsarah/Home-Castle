@@ -126,8 +126,7 @@ def plain_summary(inv: dict, diff: dict | None, limited: bool = False) -> str:
     """Readable Stage 1 summary that does not need the model. Shown in chat and saved as summary.md."""
     devices = inv.get("devices") or []
     n = len(devices)
-    subnet = inv.get("subnet") or "your network"
-    lines = [f"I found {n} device{'s' if n != 1 else ''} on {subnet}."]
+    lines = [f"I found {n} device{'s' if n != 1 else ''} on your home network."]
     if limited:
         lines.append("This look used the built-in home-network finder. It only looks, and it changes nothing.")
     if n == 0:
@@ -135,17 +134,16 @@ def plain_summary(inv: dict, diff: dict | None, limited: bool = False) -> str:
     else:
         lines.append("Devices:")
         for d in devices[:40]:
-            bits = [d.get("ip") or "?"]
+            bits = []
             if d.get("is_this_pc"):
                 bits.append("this PC")
-            label = d.get("label") or d.get("hostname") or d.get("vendor")
-            if label:
-                bits.append(str(label))
+            label = d.get("label") or d.get("hostname") or d.get("vendor") or "A device"
+            bits.append(str(label))
             if d.get("status") == "arp_cache_only":
-                bits.append("seen in the address cache")
+                bits.append("seen recently on the home network")
             ports = d.get("open_ports") or []
             if ports:
-                bits.append("open ports " + ", ".join(str(p.get("port")) for p in ports[:8]))
+                bits.append(f"{len(ports)} common door{'s' if len(ports) != 1 else ''} answered")
             lines.append("- " + " - ".join(bits))
         if n > 40:
             lines.append(f"- and {n - 40} more")

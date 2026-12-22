@@ -19,13 +19,13 @@ def suggest(f: dict) -> list[dict]:
         c.append({"label": "What will this do?", "kind": "say", "value": "Explain in plain words what the waiting step will do and what it will not do."})
         return c[:4]
     if not f.get("has_subnet"):
-        c.append({"label": "Why do I type my network?", "kind": "say", "value": "Why do I have to type my network address before anything runs?"})
+        c.append({"label": "Why confirm my home network?", "kind": "say", "value": "Why do I need to confirm I am on my home network before anything runs?"})
         return c[:4]
     done = set(f.get("done") or [])
     if "inventory_discovery" not in done:
         c.append({"label": "Find devices (next step)", "kind": "next", "value": ""})
     elif "inventory_ports" not in done:
-        c.append({"label": "Check common ports (next step)", "kind": "next", "value": ""})
+        c.append({"label": "Check common doors (next step)", "kind": "next", "value": ""})
     if f.get("spotlight"):
         c.append({"label": f"Name my new devices ({f['spotlight']})", "kind": "ui", "value": "spotlight"})
     if f.get("findings"):

@@ -127,7 +127,7 @@ def make(tmp_path, cfg):
 
 def run_inventory(b, ports=True):
     """Confirm the subnet and run discovery (+ ports) through the real gate, approving each card."""
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     for _ in range(2 if ports else 1):
         p = b.propose_next()
         b.approve(p["id"])

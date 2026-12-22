@@ -44,18 +44,19 @@ def build_report(annotated: dict, diff: dict | None, findings: list[dict], summa
     dd = history.describe_diff(diff, name_of)
     rows = []
     for d in annotated["devices"]:
-        ports = ", ".join(str(p["port"]) for p in d["open_ports"]) or ("none found" if annotated.get("port_data_present") else "not checked")
+        doors = str(len(d["open_ports"])) + " answered" if d["open_ports"] else ("none found" if annotated.get("port_data_present") else "not checked")
         mac = (mask_mac(d["mac"]) if mask else d["mac"]) or "unknown"
-        rows.append(f"<tr><td>{d['icon']} {_e(names[d['ip']])}</td><td>{_e(d['ip'])}</td><td>{_e(d['vendor'] or '')}</td><td>{_e(mac)}</td><td>{_e(ports)}</td></tr>")
+        addr = "hidden" if mask else _e(d["ip"])
+        rows.append(f"<tr><td>{d['icon']} {_e(names[d['ip']])}</td><td>{addr}</td><td>{_e(d['vendor'] or '')}</td><td>{_e(mac)}</td><td>{_e(doors)}</td></tr>")
     f_html = []
     for f in findings:
         who = names.get(f["device_ip"], f["device_ip"])
         st = {"still_open": " (re-checked: still open)", "verified_closed": " (re-checked: no longer open)"}.get(f.get("status"), "")
         f_html.append(f"<div class='f {_e(f['severity'])}'><h3>{_e(f['title'])} <span class='tag'>{_e(SEV_LABEL.get(f['severity'], ''))}</span></h3>"
-                      f"<p><b>{_e(who)}</b> ({_e(f['device_ip'])}){_e(st)}</p><p>{_e(f['what_it_means'])}</p><p><b>What you can do:</b> {_e(f['fix_hint'])}</p></div>")
+                      f"<p><b>{_e(who)}</b>{_e(st)}</p><p>{_e(f['what_it_means'])}</p><p><b>What you can do:</b> {_e(f['fix_hint'])}</p></div>")
     ch = "".join(f"<li>{_e(l)}</li>" for l in dd["lines"])
     ssid = None if (mask or not home) else home.get("ssid")
-    net = _e(annotated.get("subnet")) + (f" &middot; Wi-Fi: {_e(ssid)}" if ssid else "")
+    net = "Your home network" + (f" &middot; Wi-Fi: {_e(ssid)}" if ssid else "")
     if summary and not mask:
         summ = f"<h2>Model summary</h2><pre>{_e(summary)}</pre>"
     elif summary:
@@ -67,6 +68,6 @@ def build_report(annotated: dict, diff: dict | None, findings: list[dict], summa
             f'<h1>Home network check</h1><p class="muted">{_e(gen)} &middot; {net} &middot; {int(annotated["device_count"])} devices{note}</p>'
             f'<h2>What changed since last time</h2><p>{_e(dd["headline"])}</p><ul>{ch}</ul>'
             f'<h2>Things to look at</h2>{"".join(f_html) or "<p>Nothing needing attention was found in the checks that were run.</p>"}'
-            f'<h2>Devices</h2><table><tr><th>Device</th><th>Address</th><th>Maker</th><th>Hardware ID</th><th>Open ports</th></tr>{"".join(rows)}</table>'
-            f'{summ}<h2>What this report did not check</h2><p class="muted">Only a read-only look at which devices are on your network and which common ports answer. '
+            f'<h2>Devices</h2><table><tr><th>Device</th><th>Home address</th><th>Maker</th><th>Hardware ID</th><th>Common doors</th></tr>{"".join(rows)}</table>'
+            f'{summ}<h2>What this report did not check</h2><p class="muted">Only a look-only check of which devices are on your home network and which common doors answer. '
             f'It did not check passwords, router settings or firmware, and it changed nothing on any device.</p></body></html>')

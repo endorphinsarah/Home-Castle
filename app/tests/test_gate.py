@@ -9,42 +9,40 @@ from conftest import CAND, action, wait_job
 
 def confirmed(make, **kw):
     b = make(**kw)
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     return b
 
 
 # ---------- subnet lock ----------
 
-def test_public_adapter_subnet_refused_even_if_typed_correctly(make):
+def test_public_network_refused_with_plain_english(make):
     b = make(subnets=[{**CAND[0], "ip": "8.8.8.8", "cidr": "8.8.8.0/24"}])
-    with pytest.raises(be.PolicyError, match="RFC1918"):
-        b.confirm_subnet(0, "8.8.8.0/24")
+    with pytest.raises(be.PolicyError, match="private home network"):
+        b.confirm_home(0)
     assert b.locked_net is None
 
 
-def test_typed_confirmation_must_match_exactly(make):
+def test_one_click_confirm_pins_private_home_network(make):
     b = make()
-    for typed in ("192.168.1.0/25", "192.168.1.0", "192.168.1.0/24 ", "", "192.168.1.20/24"):
-        with pytest.raises(be.PolicyError, match="does not match"):
-            b.confirm_subnet(0, typed)
-    assert b.locked_net is None
-    b.confirm_subnet(0, "192.168.1.0/24")
+    r = b.confirm_home()
+    assert r["label"] == "Wi-Fi: HomeWifi"
     assert str(b.locked_net) == "192.168.1.0/24"
+    assert b.state()["home_confirmed"] is True
 
 
 def test_unknown_adapter_index_refused_and_no_second_confirm(make):
     b = make()
     with pytest.raises(be.PolicyError):
-        b.confirm_subnet(5, "192.168.1.0/24")
-    b.confirm_subnet(0, "192.168.1.0/24")
+        b.confirm_home(5)
+    b.confirm_home(0)
     with pytest.raises(be.PolicyError, match="already confirmed"):
-        b.confirm_subnet(0, "192.168.1.0/24")
+        b.confirm_home(0)
 
 
 def test_no_scan_proposal_before_subnet_confirmed(make):
     b = make(replies=[action("inventory_discovery")])
     r = b.chat("start")
-    assert r["proposal"] is None and "Confirm your subnet" in r["notes"][0]
+    assert r["proposal"] is None and "Confirm your home network" in r["notes"][0]
     assert b.propose_next() is None
     assert b.ex.calls == []
 
@@ -60,7 +58,7 @@ def test_out_of_order_ports_before_discovery_refused(make):
 def test_model_cidr_mismatch_refused(make):
     b = confirmed(make, replies=[action("inventory_discovery", cidr="8.8.8.0/24")])
     r = b.chat("scan")
-    assert r["proposal"] is None and "not the confirmed subnet" in r["notes"][0]
+    assert r["proposal"] is None and "not your confirmed home network" in r["notes"][0]
     assert b.ex.calls == []
 
 
@@ -68,7 +66,7 @@ def test_model_matching_cidr_is_ok_but_only_makes_a_card(make):
     b = confirmed(make, replies=[action("inventory_discovery", cidr="192.168.1.0/24")])
     r = b.chat("scan")
     assert r["proposal"]["action"] == "inventory_discovery"
-    assert "192.168.1.0/24" in r["proposal"]["command"]
+    assert "Look around my home network" in r["proposal"]["command"]
     assert b.ex.calls == [], "nothing may run before a human approves"
 
 
@@ -79,7 +77,7 @@ def test_model_extra_arguments_refused(make, args):
     assert r["proposal"] is None and "unexpected argument" in r["notes"][0]
 
 
-@pytest.mark.parametrize("name,frag", [("metasploit", "not an allowed action"), ("upnp_list", "later stage"), ("download_model", "may not propose"), ("rm -rf", "not an allowed action")])
+@pytest.mark.parametrize("name,frag", [("metasploit", "not an allowed action"), ("upnp_list", "later castle stage"), ("download_model", "may not suggest"), ("rm -rf", "not an allowed action")])
 def test_unknown_future_or_setup_actions_refused(make, name, frag):
     b = confirmed(make, replies=[action(name)])
     r = b.chat("do it")

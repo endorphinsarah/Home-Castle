@@ -44,70 +44,69 @@ def ledger_events(b):
 # ---------- home network lock, SSID, VPN ----------
 def test_first_confirm_saves_home_network_then_same_network_ok(make, tmp_path):
     b = make()
-    r = b.confirm_subnet(0, "192.168.1.0/24")
+    r = b.confirm_home(0)
     assert r["home_saved_now"] is True and r["warning"] is None
     saved = json.loads((tmp_path / "home-network.json").read_text())
     assert saved["cidr"] == "192.168.1.0/24" and saved["ssid"] == "HomeWifi" and saved["gateway_mac"] == "aa:bb:cc:00:00:01"
     b2 = make()                                   # a later app start, same data folder
-    assert b2.confirm_subnet(0, "192.168.1.0/24")["home_saved_now"] is False
+    assert b2.confirm_home(0)["home_saved_now"] is False
 
 
 def test_other_wifi_is_refused_with_plain_reason_and_logged(make, tmp_path):
-    make().confirm_subnet(0, "192.168.1.0/24")
+    make().confirm_home(0)
     b = make(ssid_fn=lambda: "CoffeeShop")
     with pytest.raises(PolicyError) as e:
-        b.confirm_subnet(0, "192.168.1.0/24")
+        b.confirm_home(0)
     msg = str(e.value)
-    assert "CoffeeShop" in msg and "HomeWifi" in msg and "will not scan" in msg and b.locked_net is None
+    assert "CoffeeShop" in msg and "HomeWifi" in msg and "will not look around" in msg and b.locked_net is None
     assert "home_network_refused" in [json.loads(l)["event"] for l in (tmp_path / "pre-run-ledger.jsonl").read_text().splitlines()]
 
 
-def test_different_subnet_refused_then_explicit_save_home_allows_it(make):
-    make().confirm_subnet(0, "192.168.1.0/24")
+def test_different_home_network_refused_then_one_click_save_allows_it(make):
+    make().confirm_home(0)
     other = [{"index": 0, "alias": "Wi-Fi", "ip": "10.0.0.20", "prefix": 24, "gateway": "10.0.0.1", "cidr": "10.0.0.0/24"}]
     b = make(subnets=other)
-    with pytest.raises(PolicyError, match="10.0.0.0/24"):
-        b.confirm_subnet(0, "10.0.0.0/24")
-    with pytest.raises(PolicyError, match="does not match"):
-        b.save_home(0, "wrong")                               # replacing the home network also needs the typed subnet
-    b.save_home(0, "10.0.0.0/24")
-    assert b.confirm_subnet(0, "10.0.0.0/24")["cidr"] == "10.0.0.0/24"
+    with pytest.raises(PolicyError, match="does not look like"):
+        b.confirm_home(0)
+    saved = b.save_home(0)
+    assert saved["cidr"] == "10.0.0.0/24" and b.locked_net is not None
 
 
 def test_network_change_after_confirm_blocks_new_proposals_and_approvals(make):
     ssid = ["HomeWifi"]
     b = make(ssid_fn=lambda: ssid[0])
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     p = b.propose_next()
     ssid[0] = "CoffeeShop"
-    with pytest.raises(PolicyError, match="different network"):
+    with pytest.raises(PolicyError, match="locked to your home network"):
         b.approve(p["id"])
-    with pytest.raises(PolicyError, match="different network"):
+    with pytest.raises(PolicyError, match="locked to your home network"):
         b.propose_next()
     assert b.ex.calls == []
 
 
-def test_vpn_warning_on_confirm_and_on_approval_card(make):
+def test_vpn_is_hard_blocked_with_plain_english(make):
     b = make(vpn_fn=lambda: ["WireGuard Tunnel"])
-    r = b.confirm_subnet(0, "192.168.1.0/24")
-    assert "VPN" in r["warning"] and r["vpn"] == ["WireGuard Tunnel"]
-    assert b.propose_next()["meta"]["vpn"] == ["WireGuard Tunnel"]
+    with pytest.raises(PolicyError, match="Please pause your VPN"):
+        b.confirm_home(0)
+    assert b.locked_net is None
     assert b.status()["network"]["vpn"] == ["WireGuard Tunnel"]
 
 
 def test_public_range_refusal_is_surfaced_as_friendly_message(http):
     pub = [{"index": 0, "alias": "Wi-Fi", "ip": "8.8.8.20", "prefix": 24, "gateway": "8.8.8.1", "cidr": "8.8.8.0/24"}]
     b, s = http(subnets=pub)
-    st, _, out = call(s, "POST", "/api/subnet", {"index": 0, "typed": "8.8.8.0/24"}, H)
+    st, _, out = call(s, "POST", "/api/home/confirm", {"index": 0}, H)
     j = json.loads(out)
-    assert st == 400 and j["friendly"]["code"] == "out_of_scope" and "never" not in j["friendly"]["message"].lower().split()[0:1]
-    assert "refuses everything else" in j["friendly"]["message"] and j["friendly"]["details"].startswith("Home Castle")
+    assert st == 400 and j["friendly"]["code"] == "out_of_scope"
+    assert "private home network" in j["friendly"]["message"] and j["friendly"]["details"].startswith("Home Castle")
+    assert "subnet" not in j["friendly"]["message"].lower() and "/24" not in j["friendly"]["message"]
     assert b.locked_net is None and b.ex.calls == []
 
 
 def test_model_proposing_public_target_is_refused_friendly(make):
     b = make(replies=['{"reply":"ok","action":{"name":"inventory_discovery","args":{"cidr":"8.8.8.0/24"}}}'])
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     r = b.chat("scan google")
     assert r["proposal"] is None and "refused" in r["notes"][0] and b.ex.calls == []
     from errors import classify
@@ -121,7 +120,7 @@ def test_six_stage_tracker_done_current_locked(make):
     assert [x["n"] for x in s] == [1, 2, 3, 4, 5, 6] and s[0]["status"] == "current" and all(x["status"] == "locked" for x in s[1:])
     run_inventory(b, ports=False)
     s = b.stages()
-    assert s[0]["status"] == "done" and s[5]["status"] == "locked" and s[5]["hint"] == "Needs a second run to compare"
+    assert s[0]["status"] == "done" and s[5]["status"] == "locked" and s[5]["hint"] == "Come back later to compare"
     assert {x["status"] for x in s} <= {"done", "current", "locked"}
 
 
@@ -143,9 +142,9 @@ def test_verify_is_gated_single_target_and_does_not_consume_the_stage(make):
     b = run_inventory(make())
     calls_before = len(b.ex.calls)
     prop = b.verify("telnet_open@192.168.1.31:23")
-    assert prop["action"] == "verify_check" and prop["target_count"] == 1 and "Re-check just one door (port 23)" in prop["plain"]
+    assert prop["action"] == "verify_check" and prop["target_count"] == 1 and "Re-check just one door" in prop["plain"]
     command = prop["command"]
-    assert "Re-check one door" in command and "192.168.1.31" in command and "8.8.8.8" not in command
+    assert "Re-check one door" in command and "8.8.8.8" not in command
     assert len(b.ex.calls) == calls_before                    # nothing ran until Approve
     b.ex.verify_open = True
     b.approve(prop["id"])
@@ -164,7 +163,7 @@ def test_verify_is_gated_single_target_and_does_not_consume_the_stage(make):
 
 def test_verify_refusals(make):
     b = make()
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     with pytest.raises(PolicyError, match="needs inventory_ports"):
         b.verify("telnet_open@192.168.1.31:23")
     for _ in range(2):
@@ -180,14 +179,14 @@ def test_verify_refusals(make):
 def test_model_can_never_propose_verify_or_reminder(make):
     b = run_inventory(make())
     for name in ("verify_check", "schedule_reminder", "remove_reminder"):
-        with pytest.raises(PolicyError, match="may not propose"):
+        with pytest.raises(PolicyError, match="may not suggest"):
             b._make_proposal(name, {}, "model")
     assert not {"verify_check", "schedule_reminder", "remove_reminder"} & set(b.allowed_now(False))
 
 
 def test_verify_scan_plan_is_strict(make):
     b = make()
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     net = b.locked_net
     ok = be.build_scan_plan("verify_check", net, single=("192.168.1.31", 23))
     be.check_scan_plan(ok, net, "verify_check", ["192.168.1.31"])
@@ -242,7 +241,7 @@ def test_nickname_flow_over_http_persists_and_shrinks_spotlight(http, tmp_path):
 def test_cancel_stops_the_builtin_scan_cleanly(make):
     b = make()
     b.scanner.hold = threading.Event()
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     b.approve(b.propose_next()["id"])
     t0 = time.time()
     while not b.ex.calls and time.time() - t0 < 5:
@@ -268,7 +267,7 @@ def test_scan_progress_has_time_estimate_and_uses_last_run_when_known(make, tmp_
     gate = threading.Event()
     b = make()
     b.scanner.hold = gate
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     b.approve(b.propose_next()["id"])
     j = b.state()["job"]
     assert j["estimate"]["basis"] == "a rough guess" and j["estimate"]["seconds"] >= 12 and j["cancellable"] is True
@@ -283,7 +282,7 @@ def test_scan_progress_has_time_estimate_and_uses_last_run_when_known(make, tmp_
     old.mkdir(parents=True)
     (old / "ledger.jsonl").write_text(json.dumps({"event": "scan_finished", "action": "inventory_discovery", "exit_code": 0, "seconds": 50.0}) + "\n")
     b2 = make()
-    b2.confirm_subnet(0, "192.168.1.0/24")
+    b2.confirm_home(0)
     p = b2.propose_next()
     assert b2._estimate(b2.proposals[p["id"]]) == {"seconds": 60, "basis": "your last scan"}
 
@@ -295,7 +294,7 @@ def test_explain_uses_model_text_but_cannot_trigger_actions(make):
     b.llm_mgr.client.replies = [reply]
     fid = "telnet_open@192.168.1.31:23"
     out = b.explain(fid, "simpler")
-    assert out["source"] == "local model" and "camera" in out["text"]
+    assert out["source"] == "AI helper" and "camera" in out["text"]
     assert not [p for p in b.proposals.values() if p.status == "pending"]       # text only; nothing proposed or run
 
 
@@ -326,7 +325,7 @@ def test_history_report_audit_endpoints(http, tmp_path):
     assert json.loads(call(s, "POST", "/api/history", {}, H)[2])["runs"][0]["has_report"] is True
     entries = json.loads(call(s, "POST", "/api/audit", {}, H)[2])["entries"]
     text = " ".join(e["text"] for e in entries)
-    assert "You confirmed your home network" in text and "You approved:" in text and "You exported a report" in text and "Saved 192.168.1.0/24" in text
+    assert "You confirmed" in text and "You approved:" in text and "You exported a report" in text and "Saved Wi-Fi 'HomeWifi' as your home network" in text
 
 
 def test_report_before_any_scan_is_friendly_error(http):
@@ -372,7 +371,7 @@ def test_model_health_dot(make, state, msg, dot):
     m = b.status()["model"]
     assert m["dot"] == dot and m["can_restart"] is True
     if state == "error":
-        assert m["friendly"]["code"] == "model_oom" and "Free up GPU" in m["friendly"]["next_step"]
+        assert m["friendly"]["code"] == "model_oom" and "Free up graphics memory" in m["friendly"]["next_step"]
     assert b.model_restart()["state"] == "starting"
 
 
@@ -384,7 +383,7 @@ def test_restart_not_available_for_backends_without_it(make):
 def test_offline_indicator_flips_only_while_downloading(make):
     b = make()
     assert b.status()["offline"]["offline"] is True and "Offline" in b.status()["offline"]["label"]
-    b.job = {"status": "running", "label": "Downloading model"}
+    b.job = {"status": "running", "label": "Downloading the AI helper"}
     assert b.status()["offline"]["offline"] is False and "Online" in b.status()["offline"]["label"]
     b.job = {"status": "running", "label": "Host discovery"}
     assert b.status()["offline"]["offline"] is True
@@ -411,9 +410,9 @@ def test_repeated_state_polls_reuse_cached_network_probes(make):
 def test_status_block_shows_ssid_cidr_tools_and_home_state(make):
     b = make()
     s = b.status()
-    assert s["network"]["ssid"] == "HomeWifi" and s["network"]["cidr"] == "192.168.1.0/24" and s["network"]["home"]["status"] == "unsaved"
+    assert s["network"]["ssid"] == "HomeWifi" and s["network"]["label"] == "Wi-Fi: HomeWifi" and s["network"]["home"]["status"] == "unsaved"
     assert s["tools"]["scanner"] == "builtin" and "Built-in" in s["tools"]["mode"]
-    b.confirm_subnet(0, "192.168.1.0/24")
+    b.confirm_home(0)
     b._net_cache.clear()
     assert b.status()["network"]["home"]["status"] == "match"
 
@@ -436,7 +435,7 @@ def test_reminder_needs_approval_runs_exact_schtasks_and_turns_on(make, tmp_path
     b = make(setup_runner=lambda argv, **k: ran.append(argv) or CP())
     assert b.settings.view()["reminder"]["enabled"] is False
     prop = b.reminder_propose(14, "18:30")
-    assert prop["command"].startswith("schtasks /Create /TN HomeCastle-Reminder /XML") and "every 14 days at 18:30" in prop["plain"] and "never scans" in prop["plain"]
+    assert "every 14 days at 18:30" in prop["command"] and "every 14 days at 18:30" in prop["plain"] and "never looks around" in prop["plain"]
     xml = tmp_path / "reminder" / "HomeCastle-Reminder.xml"
     raw = xml.read_bytes()
     assert raw[:2] in (b"\xff\xfe", b"\xfe\xff") and "--remind" in raw.decode("utf-16") and "nmap" not in raw.decode("utf-16").lower()
@@ -446,7 +445,7 @@ def test_reminder_needs_approval_runs_exact_schtasks_and_turns_on(make, tmp_path
     assert ran == [["schtasks", "/Create", "/TN", "HomeCastle-Reminder", "/XML", str(xml), "/F"]]
     assert b.settings.view()["reminder"] == {"enabled": True, "every_days": 14, "time": "18:30"}
     rem = b.reminder_remove()
-    assert rem["command"] == "schtasks /Delete /TN HomeCastle-Reminder /F"
+    assert rem["command"] == "Remove the look-around reminder"
     b.approve(rem["id"])
     wait_job(b)
     assert ran[-1] == ["schtasks", "/Delete", "/TN", "HomeCastle-Reminder", "/F"] and b.settings.view()["reminder"]["enabled"] is False
@@ -548,7 +547,7 @@ def test_chat_while_unloaded_wakes_the_model(make):
             woke.append(1)
     b = make(mgr=M("unloaded"))
     r = b.chat("hi")
-    assert woke == [1] and "asleep" in r["reply"]
+    assert woke == [1] and "resting" in r["reply"]
 
 
 def test_backend_pushes_idle_setting_to_manager(make):

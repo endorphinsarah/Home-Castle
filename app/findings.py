@@ -47,7 +47,7 @@ PORT_RULES: dict[int, dict] = {
                simple="This is a printer. This is normal."),
     139: dict(check="netbios_open", severity="low", title="Old Windows networking is on",
               what="This device answers an old Windows networking service (NetBIOS) that is rarely needed today.",
-              fix="Turn off NetBIOS over TCP/IP in the network adapter settings if nothing needs it.",
+              fix="Turn off the old Windows sharing feature in this device's network settings if nothing needs it.",
               simple="An old Windows feature is on. It can usually be turned off."),
     22: dict(check="ssh_open", severity="info", title="Secure remote login (SSH) is available",
              what="This device lets someone log in remotely in a protected way. That is fine if you set it up on purpose and use a strong password or key.",
@@ -101,12 +101,12 @@ def derive_findings(inventory: dict | None, verifications: dict | None = None) -
             if not r:
                 continue
             out.append(Finding(_fid(r["check"], d["ip"], p["port"]), r["check"], r["severity"], r["title"], r["what"],
-                               f"{d['ip']} {p['proto']}/{p['port']} open" + (f" ({p['service']})" if p.get("service") else "") + ". Found by the built-in read-only door check.",
+                               "This device answered on a common door. Found by the built-in look-only check.",
                                r["fix"], r["simple"], d["ip"], d.get("mac"), p["port"], p.get("proto") or "tcp", True))
         if len(ports) > 8:
             r = GENERIC_MANY_PORTS
             out.append(Finding(_fid(r["check"], d["ip"], None), r["check"], r["severity"], r["title"], r["what"],
-                               f"{d['ip']} has {len(ports)} open TCP ports in the top 100: " + ", ".join(str(p["port"]) for p in ports[:20]),
+                               f"This device answered on {len(ports)} common doors, which is more than most home devices need.",
                                r["fix"], r["simple"], d["ip"], d.get("mac"), None, None, False))
     out.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.device_ip, f.port or 0))
     rows = [f.to_dict() for f in out]
