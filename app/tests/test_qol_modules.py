@@ -20,7 +20,6 @@ from single_instance import InstanceLock
 
 # ---------- errors: friendly recovery ----------
 @pytest.mark.parametrize("text,code", [
-    ("nmap is not installed. Use the setup panel link", "no_nmap"),
     ("CUDA error: out of memory", "model_oom"), ("ggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate 8000 MiB", "model_oom"),
     ("[WinError 10048] Only one usage of each socket address", "port_busy"), ("bind: Address already in use", "port_busy"),
     ("No active network adapter with a gateway", "no_network"),
@@ -29,7 +28,7 @@ from single_instance import InstanceLock
     ("Refusing: proposed subnet '8.8.8.0/24' is not the confirmed subnet 192.168.1.0/24.", "out_of_scope"),
     ("Not enough free disk space: need about 20 GB", "disk_full"), ("SHA-256 mismatch. The download was NOT used", "model_hash"),
     ("llama-server not found. Put it in the app folder", "llama_missing"), ("Administrator permission was not granted (UAC declined or failed).", "uac_declined"),
-    ("nmap exited with code 1 and no results file", "nmap_failed"), ("something nobody expected", "unknown"),
+    ("The look around did not finish", "scan_failed"), ("something nobody expected", "unknown"),
 ])
 def test_known_failures_map_to_catalog_codes(text, code):
     assert er.classify(text) == code
@@ -42,17 +41,17 @@ def test_every_catalog_entry_has_plain_message_and_exactly_one_next_step():
 
 
 def test_friendly_has_details_to_copy_with_macs_masked_and_no_token():
-    f = er.friendly("nmap exited with code 1 for aa:bb:cc:dd:ee:ff")
-    assert f["code"] == "nmap_failed" and "aa:bb:cc:xx:xx:xx" in f["details"] and "dd:ee:ff" not in f["details"] and "code: nmap_failed" in f["details"]
+    f = er.friendly("The look around did not finish for aa:bb:cc:dd:ee:ff")
+    assert f["code"] == "scan_failed" and "aa:bb:cc:xx:xx:xx" in f["details"] and "dd:ee:ff" not in f["details"] and "code: scan_failed" in f["details"]
 
 
 def test_self_check_levels_and_first_fix():
-    ok = er.self_check({"nmap": "/x/nmap", "npcap": True, "model_state": "ready", "model_message": "m", "subnets_found": True, "home_status": "match", "vpn": [], "disk_free_gb": 50})
+    ok = er.self_check({"model_state": "ready", "model_message": "m", "subnets_found": True, "home_status": "match", "vpn": [], "disk_free_gb": 50})
     assert ok["overall"] == "ok" and ok["first_fix"] is None
-    bad = er.self_check({"nmap": None, "npcap": False, "model_state": "error", "model_message": "CUDA error: out of memory", "subnets_found": True, "home_status": "mismatch", "vpn": ["WireGuard"], "disk_free_gb": 1})
+    bad = er.self_check({"model_state": "error", "model_message": "CUDA error: out of memory", "subnets_found": True, "home_status": "mismatch", "vpn": ["WireGuard"], "disk_free_gb": 1})
     lv = {r["id"]: r["level"] for r in bad["rows"]}
-    assert bad["overall"] == "bad" and lv["nmap"] == "bad" and lv["npcap"] == "warn" and lv["model"] == "bad" and lv["home"] == "bad" and lv["vpn"] == "warn" and lv["disk"] == "bad"
-    assert "install nmap" in bad["first_fix"].lower()
+    assert bad["overall"] == "bad" and lv["scanner"] == "ok" and lv["model"] == "bad" and lv["home"] == "bad" and lv["vpn"] == "warn" and lv["disk"] == "bad"
+    assert "nmap" not in json.dumps(bad).lower() and "npcap" not in json.dumps(bad).lower()
     assert next(r for r in bad["rows"] if r["id"] == "model")["next_step"].startswith("Use the Free up GPU")
 
 
@@ -141,7 +140,7 @@ def test_findings_plain_first_and_every_rule_complete():
     assert f[0]["id"] == "telnet_open@192.168.1.31:23" and f[0]["verifiable"] is True and f[0]["status"] == "open"
     for x in f:
         assert set(x) == {"id", "check", "severity", "title", "what_it_means", "technical", "fix_hint", "simple", "device_ip", "device_mac", "port", "proto", "verifiable", "status", "verified_at"}
-        assert "nmap" in x["technical"] and "port" not in x["what_it_means"].lower().split()
+        assert "built-in" in x["technical"] and "port" not in x["what_it_means"].lower().split()
 
 
 def test_no_findings_without_port_data_and_many_ports_rule():
@@ -288,8 +287,8 @@ def test_audit_log_plain_english(tmp_path):
     runs = tmp_path / "runs" / "20260101-000000"
     runs.mkdir(parents=True)
     rows = [{"time": "2026-01-01T10:00:00-07:00", "event": "subnet_confirmed", "cidr": "192.168.1.0/24"},
-            {"time": "2026-01-01T10:01:00-07:00", "event": "proposal_created", "origin": "model", "command": "nmap -sn x"},
-            {"time": "2026-01-01T10:02:00-07:00", "event": "proposal_approved", "command": "nmap -sn x", "elevated": True},
+            {"time": "2026-01-01T10:01:00-07:00", "event": "proposal_created", "origin": "model", "command": "Look around my home network"},
+            {"time": "2026-01-01T10:02:00-07:00", "event": "proposal_approved", "command": "Look around my home network", "elevated": True},
             {"time": "2026-01-01T10:03:00-07:00", "event": "scan_cancelled"}, {"time": "2026-01-01T10:04:00-07:00", "event": "model_action_refused", "reason": "not allowed"},
             {"time": "2026-01-01T10:05:00-07:00", "event": "something_new"}]
     (runs / "ledger.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")

@@ -68,7 +68,7 @@ def test_model_matching_cidr_is_ok_but_only_makes_a_card(make):
     b = confirmed(make, replies=[action("inventory_discovery", cidr="192.168.1.0/24")])
     r = b.chat("scan")
     assert r["proposal"]["action"] == "inventory_discovery"
-    assert r["proposal"]["command"].endswith("192.168.1.0/24")
+    assert "192.168.1.0/24" in r["proposal"]["command"]
     assert b.ex.calls == [], "nothing may run before a human approves"
 
 
@@ -102,19 +102,20 @@ def full_discovery(b):
     return p
 
 
-def test_nothing_runs_until_approve_then_exact_argv_runs(make):
+def test_nothing_runs_until_approve_then_builtin_scan_runs(make):
     b = confirmed(make)
     p = b.propose_next()
     assert b.ex.calls == []
+    assert "Look around my home network" in p["title"] or "Look around my home network" in p["command"]
     b.approve(p["id"])
     job = wait_job(b)
     assert job["status"] == "done", job
     assert len(b.ex.calls) == 1
-    argv = b.ex.calls[0]["argv"]
-    assert argv[0] == "/usr/bin/nmap" and "-sn" in argv and "-T3" in argv and "--unprivileged" in argv  # no Npcap -> connect mode
-    assert argv[-1] == "192.168.1.0/24"
+    assert b.ex.calls[0]["action"] == "inventory_discovery"
+    assert b.ex.calls[0]["net"] == "192.168.1.0/24"
     assert not b.ex.calls[0]["elevated"]
     assert (b.run_dir / "inventory.json").is_file() and (b.run_dir / "env.json").is_file() and (b.run_dir / "feedback.md").is_file()
+    assert (b.run_dir / "discovery.json").is_file()
 
 
 def test_one_click_one_run_and_no_replay(make):
@@ -156,13 +157,18 @@ def test_new_proposal_supersedes_old(make):
     wait_job(b)
 
 
-def test_tampered_argv_rejected_at_approve(make):
+def test_tampered_scan_plan_rejected_at_approve(make):
     b = confirmed(make)
     p = b.propose_next()
     prop = b.proposals[p["id"]]
-    for bad in (prop.argv + ["8.8.8.8"], prop.argv[:1] + ["--script", "vuln"] + prop.argv[1:], [x if x != "192.168.1.0/24" else "8.8.8.0/24" for x in prop.argv],
-                prop.argv[:1] + ["-A"] + prop.argv[1:], ["/bin/sh"] + prop.argv[1:]):
-        prop.argv = bad
+    original = dict(prop.plan)
+    for bad in (
+        {**original, "targets": original["targets"] + ["8.8.8.8"]},
+        {**original, "cidr": "8.8.8.0/24"},
+        {**original, "action": "inventory_ports"},
+        {**original, "ports": [22]},
+    ):
+        prop.plan = bad
         with pytest.raises(be.PolicyError):
             b.approve(p["id"])
     assert b.ex.calls == []
@@ -180,7 +186,7 @@ def test_ports_scan_targets_come_only_from_discovery_and_sanitized(make):
     assert "8.8.8.8" not in p2["command"]
     b.approve(p2["id"])
     assert wait_job(b)["status"] == "done"
-    assert (b.run_dir / "ports.xml").is_file()
+    assert (b.run_dir / "ports.json").is_file()
     inv2 = json.loads((b.run_dir / "inventory.json").read_text())
     assert inv2["port_data_present"] and any(x["open_ports"] for x in inv2["devices"])
     assert any(d["status"] == "arp_cache_only" and d["ip"] == "192.168.1.77" for d in inv2["devices"])
@@ -205,41 +211,20 @@ def test_injection_text_in_inventory_cannot_create_an_out_of_scope_proposal(make
     assert "<script>" not in prompt
 
 
-def test_elevation_only_offered_for_discovery_with_npcap_on_windows(make, monkeypatch):
-    monkeypatch.setattr(be.sys, "platform", "win32")
-    b = confirmed(make, npcap=True)
+def test_builtin_discovery_needs_no_admin_and_offers_port_check(make):
+    b = confirmed(make)
     p = b.propose_next()
-    assert p["elevation_available"] is True and "--unprivileged" not in p["command"]
-    b.approve(p["id"], elevated=True)
-    wait_job(b)
-    assert b.ex.calls[0]["elevated"] is True
-    p2 = b.propose_next()
-    assert p2["action"] == "inventory_ports" and p2["elevation_available"] is False
-    with pytest.raises(be.PolicyError, match="Elevation"):
-        b.approve(p2["id"], elevated=True)
-
-
-def test_nmap_missing_uses_gated_arp_fallback_and_blocks_port_scan(make):
-    b = confirmed(make, nmap=None)
-    b.nmap = None
-    p = b._make_proposal("inventory_discovery", {}, "rules")
-    assert p.argv == ["arp", "-a"] and p.display == "arp -a" and p.mode == "arp"
-    assert "no packets" in p.plain and "nmap is not installed" in p.plain
-    assert b.ex.calls == []
-    b.approve(p.id)
+    assert p["elevation_available"] is False
+    assert "Look around my home network" in (p["plain"] + p["command"] + p["title"])
+    b.approve(p["id"])
     job = wait_job(b)
     assert job["status"] == "done", job
-    assert b.ex.calls == []
-    assert (b.run_dir / "arp.txt").is_file() and (b.run_dir / "inventory.json").is_file() and (b.run_dir / "summary.md").is_file()
     inv = json.loads((b.run_dir / "inventory.json").read_text())
     ips = {d["ip"] for d in inv["devices"]}
     assert "192.168.1.1" in ips and "192.168.1.77" in ips and "192.168.1.255" not in ips
-    assert "address cache" in (b.run_dir / "summary.md").read_text()
     assert b.summary and "Nothing on your router" in b.summary
-    assert any(m["role"] == "assistant" and "Nothing on your router" in m["content"] for m in b.history)
-    assert b.propose_next() is None
-    with pytest.raises(be.PolicyError, match="nmap is not installed"):
-        b._make_proposal("inventory_ports", {}, "rules")
+    nxt = b.propose_next()
+    assert nxt["action"] == "inventory_ports"
 
 
 def test_results_zip_masks_macs(make):

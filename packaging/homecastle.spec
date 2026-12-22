@@ -3,7 +3,7 @@
 # Build (from packaging\, in the venv with requirements-dev.txt):   pyinstaller homecastle.spec --noconfirm
 # Output: packaging\dist\HomeCastle\HomeCastle.exe
 #
-# NOT bundled on purpose: nmap, Npcap (licences; see README), and the model (downloaded on first run, SHA-256 checked).
+# NOT bundled on purpose: the model (downloaded on first run, SHA-256 checked). Discovery is built in.
 # llama-server IS bundled if you put the official llama.cpp Windows release files in packaging\vendor\llama\ first.
 from pathlib import Path
 

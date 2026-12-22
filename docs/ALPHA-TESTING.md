@@ -8,7 +8,7 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## Your try-out, in order
 
-1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.3/HomeCastle-Setup-0.1.3.exe)
+1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.4/HomeCastle-Setup-0.1.4.exe)
 2. 🖱️ Double-click Home Castle
 3. 📖 Read the welcome card and click **Got it**
 4. 💻 Glance at the computer check (graphics card and memory)
@@ -23,15 +23,15 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 - Use your Windows 11 home PC.
 - Be on your home Wi-Fi, not a phone hotspot, work network, or hotel.
 - If a VPN is on, turn it off for this test. A VPN hides home devices, and the app will say so.
-- A free looking-around tool called nmap is optional. Without it you still get a short list of devices this PC already knows. Home Castle does not install nmap for you. If you want a fuller look later, install it from the official page: [nmap.org/download](https://nmap.org/download.html). If that installer offers an extra driver, you can say no for this test.
+- You do not need to install any extra looking-around tools. Home Castle already knows how to look at your home network.
 
 ## 1. Download and install Home Castle
 
-1. Download [HomeCastle-Setup-0.1.3.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.3/HomeCastle-Setup-0.1.3.exe).
+1. Download [HomeCastle-Setup-0.1.4.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.4/HomeCastle-Setup-0.1.4.exe).
 2. Double-click the file to install Home Castle. Setup installs with no extra wizard clicks and then opens Home Castle.
 3. If Windows shows a blue warning, click **More info**, then **Run anyway**. This early test build is not signed yet.
 
-If you would rather not install, download the portable zip [HomeCastle-0.1.3-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.3/HomeCastle-0.1.3-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
+If you would rather not install, download the portable zip [HomeCastle-0.1.4-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.4/HomeCastle-0.1.4-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
 
 You can also open the [releases page](https://github.com/endorphinsarah/Home-Castle/releases) and pick the same files there.
 
@@ -90,15 +90,14 @@ If it says no network was found, connect to home Wi-Fi or cable and start the ap
 ## 6. Count your bricks (step 1)
 
 1. Click **Next step**, or type `start` and press Send.
-2. An approval card appears. Read the plain sentence and the exact command.
-3. If the looking-around tool is installed, the command is a gentle "who is here?" check of the home address you confirmed. Leave **Run as administrator** unticked the first time.
-4. If that tool is missing, the command is `arp -a`. That only reads the list of devices this PC already knows. It does not send anything out onto the network. The list will be short. A note on the right explains that, and links to the official download if you want the fuller look later.
-5. Click **Decline** once. The card goes away and nothing is looked up.
-6. Click **Next step** again, then **Approve and run**.
-7. A progress card should move. **Cancel** should be there for the fuller look. You can cancel once to see it stop, then run it again to the end. A look you started with the administrator box cannot be cancelled from the app. Skip that box for this test.
-8. When it finishes, the chat gets a short summary: how many devices, and that nothing was changed. The Results card lists them. Step 1 on the top bar should say **done**. The later steps stay locked.
+2. An approval card appears. Read the plain sentence. It should say **Look around my home network**.
+3. The card uses Home Castle's built-in finder. You do not install anything else, and you do not need administrator permission.
+4. Click **Decline** once. The card goes away and nothing is looked up.
+5. Click **Next step** again, then **Approve and run**.
+6. A progress card should move. **Cancel** should be there. You can cancel once to see it stop, then run it again to the end.
+7. When it finishes, the chat gets a short summary: how many devices, and that nothing was changed. The Results card lists them. Step 1 on the top bar should say **done**. The later steps stay locked.
 
-Phones that were asleep may be missing from the short list. That is expected when the looking-around tool is not installed.
+Phones that were asleep may be missing. Wake them and look again if you expected to see them.
 
 ## 7. Save a report
 
@@ -130,7 +129,7 @@ Send:
 1. What you clicked, in order, and the exact sentence on screen. A photo is enough.
 2. Whether you used practice mode, or the words under Model setup if something went wrong.
 3. The graphics card and memory line from the Model setup card.
-4. Whether the Approve card showed a looking-around command or `arp -a`.
+4. Whether the Approve card said **Look around my home network**.
 5. The hidden report, if a look finished.
 6. `feedback.md` from the visit folder.
 7. If the window never opened, open PowerShell in the Home Castle folder (`%LOCALAPPDATA%\Programs\HomeCastle` after install, or the unzipped `HomeCastle` folder), run the two lines below, and send `selftest.log` plus any message text:

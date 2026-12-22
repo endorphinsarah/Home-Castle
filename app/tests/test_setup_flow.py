@@ -150,7 +150,7 @@ def srv(tmp_path, cfg):
     m.init()
     downloads = []
     m.download = lambda progress=None: downloads.append(1)
-    b = be.Backend(cfg, tmp_path, m, APP, nmap_path="/usr/bin/nmap", npcap=False, executor=Exec(), subnets=CAND, arp_text="", local_ips=["192.168.1.20"])
+    b = be.Backend(cfg, tmp_path, m, APP, scanner=Exec(), subnets=CAND, arp_text="", local_ips=["192.168.1.20"])
     server = be.make_server(b, TOKEN, APP / "ui")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield b, server, downloads

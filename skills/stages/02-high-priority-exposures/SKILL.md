@@ -22,7 +22,7 @@ Purpose: Find the few settings that most often get home networks compromised: UP
 
 ## Read-only checks that run
 - upnpc -l (list mappings only) [READ_ACTIVE, gated]
-- nmap -sT on the gateway's admin ports from the LAN with --script 'safe and not external and not broadcast' [READ_ACTIVE, gated]
+- Built-in read-only TCP connect check of the gateway's admin ports from the LAN [READ_ACTIVE, gated]
 - WAN exposure: own-IP lookup via an external service only with explicit consent, or a human-run check from another network
 - Default credentials: NO guessing or brute force (Hydra excluded). The app shows the device's known default-credential guidance and asks the human to test the login page themselves
 - WPS: human reads the router page; optional passive beacon capture

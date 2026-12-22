@@ -14,12 +14,6 @@ class PolicyError(Exception):
 
 
 CATALOG: dict[str, dict] = {
-    "no_nmap": {"title": "The scanning tool (nmap) is missing",
-                "message": "A full network sweep needs nmap, and it is not installed. You can still approve an address-cache look, which only lists devices this PC has already talked to.",
-                "next_step": "Install nmap from the official page, then restart, for a full sweep. Or Approve the address-cache card for a limited list.", "link": "https://nmap.org/download.html"},
-    "no_npcap": {"title": "Better scanning driver (Npcap) not installed",
-                 "message": "Without Npcap the app can still look around, but it will find fewer devices.",
-                 "next_step": "Optional: install Npcap from the official nmap installer, then restart this app.", "link": "https://nmap.org/download.html"},
     "model_oom": {"title": "The local model ran out of memory",
                   "message": "The model is too big for the free memory on this PC right now (often because a game or browser is using the graphics card).",
                   "next_step": "Use the Free up GPU card to close heavy apps, or pick a smaller model in Model setup, then press Restart model."},
@@ -57,9 +51,9 @@ CATALOG: dict[str, dict] = {
     "uac_declined": {"title": "Administrator permission was not given",
                      "message": "Windows asked for permission and it was not granted, so nothing ran.",
                      "next_step": "Try again without ticking Run as administrator, or approve the Windows prompt."},
-    "nmap_failed": {"title": "The scan did not finish",
-                    "message": "The scanning tool stopped before producing results.",
-                    "next_step": "Try Next step again. If it repeats, press Copy details and include it in your feedback."},
+    "scan_failed": {"title": "The look around did not finish",
+                    "message": "Home Castle stopped before it finished looking at your home network.",
+                    "next_step": "Press Next step and Approve again. If it repeats, press Copy details and include it in your feedback."},
     "model_not_ready": {"title": "The local model is not ready",
                         "message": "The model is still loading, asleep, or not set up.",
                         "next_step": "Wait a moment, or press Restart model. The Next step button works without the model."},
@@ -70,7 +64,6 @@ CATALOG: dict[str, dict] = {
 }
 
 PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), c) for p, c in [
-    (r"nmap is not installed|nmap not found", "no_nmap"),
     (r"out of memory|cudamalloc|cuda error|failed to allocate|bad_alloc|\boom\b", "model_oom"),
     (r"address already in use|winerror 10048|port \d+ .*in use|only one usage of each socket", "port_busy"),
     (r"no active network adapter|no network adapter|network is unreachable", "no_network"),
@@ -82,7 +75,7 @@ PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), c) for p, c in [
     (r"llama-server not found", "llama_missing"),
     (r"webview2", "no_webview2"),
     (r"administrator permission was not granted", "uac_declined"),
-    (r"nmap exited with code", "nmap_failed"),
+    (r"look around did not finish|scan did not finish|scanner stopped", "scan_failed"),
     (r"not downloaded|model file is missing|no model chosen", "model_missing"),
     (r"model is not ready|model not ready", "model_not_ready"),
     (r"cancel", "scan_cancelled"),
@@ -122,14 +115,13 @@ def self_check(f: dict) -> dict:
         rows.append({"id": id_, "level": level, "label": label, "plain": ok_text if level == "ok" else c.get("message", ok_text),
                      "next_step": None if level == "ok" else c.get("next_step", ""), "link": c.get("link"), "detail": detail})
 
-    add("nmap", "ok" if f.get("nmap") else "bad", "Scanning tool (nmap)", "Found.", "no_nmap", str(f.get("nmap") or ""))
-    add("npcap", "ok" if f.get("npcap") else "warn", "Better discovery driver (Npcap)", "Found.", "no_npcap")
+    add("scanner", "ok", "Home network finder", "Built in. Nothing extra to install.")
     st = f.get("model_state")
     lvl = "ok" if st == "ready" else ("warn" if st in ("starting", "unloaded", "needs_setup", "model_missing") else "bad")
     code = {"model_missing": "model_missing", "needs_setup": "model_missing"}.get(st) or classify(f.get("model_message")) if lvl != "ok" else None
     if code == "unknown":
         code = "model_not_ready"
-    add("model", lvl, "Local model", "Ready.", code, str(f.get("model_message") or ""))
+    add("model", lvl, "Local helper", "Ready.", code, str(f.get("model_message") or ""))
     add("network", "ok" if f.get("subnets_found") else "bad", "Home network found", "Found.", "no_network")
     h = f.get("home_status")
     add("home", "bad" if h == "mismatch" else ("ok" if h in ("match", "unsaved", None) else "warn"), "Same network as your saved home", "Matches (or not saved yet).", "wrong_network")

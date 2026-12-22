@@ -24,7 +24,10 @@ def test_installer_fallback_version_matches_app_version():
 def test_installer_uninstall_from_windows_settings_is_quiet():
     iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
     assert "CloseApplications=force" in iss
-    assert "AppMutex=HomeCastleAppMutex" in iss
+    assert "AppMutex=" not in iss
+    assert "InitializeUninstall" in iss
+    assert "taskkill.exe" in iss
+    assert "Home Castle is still running" in iss
     assert "CurStepChanged" in iss
     assert "ssPostInstall" in iss
     assert "ssDone" in iss

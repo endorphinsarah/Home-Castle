@@ -14,10 +14,10 @@ const find = (n, pred, out = []) => { if (pred(n)) out.push(n); (n.children || [
 const btn = (n, label) => find(n, (x) => x.tag === "button" && txt(x) === label)[0];
 
 function baseState() {
-  return { llm: { state: "ready", message: "m" }, stages: [1, 2, 3, 4, 5, 6].map((n) => ({ n, id: "s" + n, label: "Stage" + n, status: n === 1 ? "current" : "locked", hint: "later" })), history: [], pending: [], job: { status: "idle" },
+  return { llm: { state: "ready", message: "Ready.", label: "Ready", needs_choice: false }, stages: [1, 2, 3, 4, 5, 6].map((n) => ({ n, id: "s" + n, label: "Stage" + n, status: n === 1 ? "current" : "locked", hint: "later" })), history: [], pending: [], job: { status: "idle" },
     candidates: [{ index: 0, alias: "Wi-Fi", ip: "192.168.1.20", prefix: 24, cidr: "192.168.1.0/24" }], locked_subnet: null, setup: [], inventory: null, summary: null, findings: [], spotlight: [], changes: { headline: "x", lines: [] },
     settings: { theme: "dark", text_scale: 1.2, plain_language: true, first_run_ack: false, idle_unload_minutes: 15, reminder: { enabled: false, every_days: 30, time: "19:00" } },
-    status: { model: { dot: "green", label: "Model ready", state: "ready", can_restart: true }, tools: { nmap: true, npcap: false, mode: "basic" }, network: { ssid: "HomeWifi", cidr: "192.168.1.0/24", adapter: "Wi-Fi", home: { status: "match", plain: "ok" }, vpn: [] }, offline: { offline: true, label: "Offline" } },
+    status: { model: { dot: "green", label: "Helper ready", state: "ready", can_restart: true }, tools: { scanner: "builtin", mode: "Built-in home network finder" }, network: { ssid: "HomeWifi", cidr: "192.168.1.0/24", adapter: "Wi-Fi", home: { status: "match", plain: "ok" }, vpn: [] }, offline: { offline: true, label: "Offline" } },
     chips: [{ label: "Check common ports (next step)", kind: "next", value: "" }],
     starter_chips: ["What does this app do?", "Find the devices on my network", "Is everything working?", "What can you never do?"].map((l) => ({ label: l, kind: "ui", value: "about" })),
     device_types: [{ id: "camera", label: "Camera", icon: "C" }, { id: "tv", label: "TV", icon: "T" }], last_zip: null, run_dir: null };
@@ -31,7 +31,7 @@ async function load(mod) {
   sb.calls = []; sb.S = S;
   sb.fetch = async (p, o) => {
     sb.calls.push([p, o && o.body]);
-    const j = p === "/api/state" ? sb.S : p === "/api/client-log" ? { ok: true } : p === "/api/selfcheck" ? { overall: "warn", summary: "Works, with a few things you may want to fix.", log_path: "C:\\\\logs\\\\app.log", rows: [{ id: "npcap", level: "warn", label: "Driver", plain: "fewer devices", next_step: "Install Npcap", link: null }] }
+    const j = p === "/api/state" ? sb.S : p === "/api/client-log" ? { ok: true } : p === "/api/selfcheck" ? { overall: "warn", summary: "Works, with a few things you may want to fix.", log_path: "C:\\\\logs\\\\app.log", rows: [{ id: "model", level: "warn", label: "Local helper", plain: "Choose a helper on the setup card.", next_step: "Use the Helper setup card.", link: null }] }
       : p === "/api/explain" ? { text: "Simple words.", source: "built-in" } : p === "/api/audit" ? { entries: [{ when: "Dec 12", kind: "you", text: "You confirmed your home network." }] } : {};
     return { ok: true, json: async () => j, statusText: "" };
   };
@@ -51,7 +51,8 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
   assert(!/\bScan the internet/.test(txt(ids.firstrun)) && !/\bLook at the devices/.test(txt(ids.firstrun)), "about lists must not use bare infinitives");
   assert.strictEqual(root.attrs["data-theme"], "dark"); assert.strictEqual(root.style.fontSize, "18px");
   const bar = txt(ids.statusbar);
-  for (const w of ["Model ready", "nmap \u2713", "basic mode", "HomeWifi", "home \u2713", "Offline mode"]) assert(bar.includes(w), "status bar lacks " + w + ": " + bar);
+  for (const w of ["Helper ready", "HomeWifi", "home \u2713", "Offline mode"]) assert(bar.includes(w), "status bar lacks " + w + ": " + bar);
+  assert(!/nmap|Npcap|needs_setup/i.test(bar), "status bar still mentions nmap, Npcap, or needs_setup: " + bar);
   const stg = find(ids.stages, (n) => n.className.startsWith("stage "));
   assert.strictEqual(stg.length, 6); assert.strictEqual(stg.filter((n) => n.className.includes("locked")).length, 5);
   assert(stg[1].attrs["aria-label"].includes("locked"), "stage aria-label");
@@ -79,12 +80,12 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
   assert(/About/.test(txt(ids.job)) && /your last scan/.test(txt(ids.job)) && btn(ids.job, "Cancel scan"), "job card");
   assert(find(ids.job, (n) => n.attrs && n.attrs.role === "progressbar").length === 1);
   assert(find(ids.spotlight, (n) => n.tag === "input").length === 1 && btn(ids.spotlight, "That's mine") && btn(ids.spotlight, "Not sure"), "spotlight");
-  sb.fail({ message: "x", friendly: { code: "no_nmap", title: "nmap is missing", message: "msg", next_step: "Install nmap", link: null, details: "code=no_nmap" } });
-  assert(/nmap is missing/.test(txt(ids.errorcard)) && btn(ids.errorcard, "Copy details"), "error card");
-  btn(ids.errorcard, "Copy details").onclick({ target: {} }); await new Promise((r) => setImmediate(r)); assert.strictEqual(sb.__copied, "code=no_nmap");
+  sb.fail({ message: "x", friendly: { code: "scan_failed", title: "The look around did not finish", message: "msg", next_step: "Press Next step and Approve again.", link: null, details: "code=scan_failed" } });
+  assert(/look around did not finish/.test(txt(ids.errorcard)) && btn(ids.errorcard, "Copy details"), "error card");
+  btn(ids.errorcard, "Copy details").onclick({ target: {} }); await new Promise((r) => setImmediate(r)); assert.strictEqual(sb.__copied, "code=scan_failed");
 
   // 5. overlays render: about, settings, audit, selfcheck
-  for (const [name, needle] of [["about", "It DOES"], ["settings", "Text size"], ["audit", "You confirmed"], ["selfcheck", "Install Npcap"]]) {
+  for (const [name, needle] of [["about", "It DOES"], ["settings", "Text size"], ["audit", "You confirmed"], ["selfcheck", "Choose a helper"]]) {
     await sb.openOverlay(name); for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
     assert(txt(ids.overlay).includes(needle), name + " overlay lacks '" + needle + "'");
   }

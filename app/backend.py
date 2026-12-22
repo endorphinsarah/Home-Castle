@@ -2,8 +2,8 @@
 
 Trust model (the thing this file exists to enforce):
   * The model is UNTRUSTED text. It can only suggest an action NAME from ALLOWED_ACTIONS. It never supplies flags,
-    targets, paths or commands. This file builds the argv from code.
-  * Nothing runs until a human clicks Approve on a card that shows the exact command. One click = one command.
+    targets, paths or commands. This file builds the scan plan from code.
+  * Nothing runs until a human clicks Approve on a card that shows what will happen. One click = one step.
   * The subnet is detected from the active adapter, must be RFC1918, and must be typed back by the human.
   * Stage order is enforced here, not by the model.
 """
@@ -41,6 +41,7 @@ import netident
 import netinfo
 import reminder as remmod
 import report as reportmod
+import scanner as scanmod
 import settings as settmod
 import winproc
 from errors import PolicyError
@@ -66,8 +67,8 @@ class ActionSpec:
 
 
 ALLOWED_ACTIONS: dict[str, ActionSpec] = {
-    "inventory_discovery": ActionSpec("inventory_discovery", "Host discovery (ping/ARP sweep, no port scan)", 1, (), "scan", True, elevatable=True),
-    "inventory_ports": ActionSpec("inventory_ports", "Top-100 TCP connect scan of discovered hosts", 1, ("inventory_discovery",), "scan", True),
+    "inventory_discovery": ActionSpec("inventory_discovery", "Look around my home network", 1, (), "scan", True),
+    "inventory_ports": ActionSpec("inventory_ports", "Check common doors on the devices we found", 1, ("inventory_discovery",), "scan", True),
     "download_model": ActionSpec("download_model", "Download the local model", 0, (), "setup", False),
     # On-demand, user-initiated only (never proposed by the model, never in the automatic order):
     "verify_check": ActionSpec("verify_check", "Re-check one item (one device, one port)", 1, ("inventory_ports",), "scan", False),
@@ -81,96 +82,67 @@ FUTURE_ACTIONS = {"upnp_list", "wan_exposure_check", "default_creds_review", "wp
                   "segmentation_plan", "config_audit", "verify", "differential"}
 
 
-# ---------- argv construction and independent re-check ----------
+# ---------- built-in scan plan and independent re-check ----------
 
-def build_argv(action: str, nmap: str, net, run_dir: Path, cfg_scan: dict, mode: str, targets_file: Path | None = None,
-               single: tuple[str, int] | None = None, tag: str = "0") -> list[str]:
-    timing = str(cfg_scan.get("timing", "T3"))
-    if timing not in cfg_scan.get("allowed_timings", ["T0", "T1", "T2", "T3"]):
-        raise PolicyError(f"Timing {timing} is not allowed.")
-    common = [f"-{timing}", "--max-retries", str(cfg_scan.get("max_retries", 1)), "--max-rate", str(cfg_scan.get("max_rate_pps", 100)), "-n"]
+def build_scan_plan(action: str, net, targets: list[str] | None = None, single: tuple[str, int] | None = None) -> dict:
+    """The app builds every scan target itself. The model never supplies hosts, ports, or flags."""
+    scanmod.require_rfc1918_net(net)
     if action == "inventory_discovery":
-        argv = [nmap, "-sn"] + common + (["--unprivileged"] if mode == "connect" else []) + \
-               ["-oX", str(run_dir / "discovery.xml"), "-oN", str(run_dir / "discovery.txt"), str(net)]
-    elif action == "inventory_ports":
-        if targets_file is None:
-            raise PolicyError("No targets file.")
-        argv = [nmap, "-sT", "--top-ports", str(cfg_scan.get("top_ports", 100)), "--open", "-Pn"] + common + \
-               ["-oX", str(run_dir / "ports.xml"), "-oN", str(run_dir / "ports.txt"), "-iL", str(targets_file)]
-    elif action == "verify_check":
-        if single is None or not re.fullmatch(r"[0-9a-f]{1,16}", str(tag)):
-            raise PolicyError("No single target for the re-check.")
-        ip, port = single
-        argv = [nmap, "-sT", "-Pn", "-p", str(int(port)), "--open"] + common +                ["-oX", str(run_dir / f"verify-{tag}.xml"), "-oN", str(run_dir / f"verify-{tag}.txt"), str(ip)]
-    else:
-        raise PolicyError(f"No command is defined for '{action}'.")
-    return argv
-
-
-def check_argv(argv: list[str], net, run_dir: Path, nmap: str) -> None:
-    """Defence in depth: an independent whitelist check of the exact argv right before it runs."""
-    if not argv or argv[0] != nmap:
-        raise PolicyError("Refusing: wrong executable.")
-    flags_plain = {"-sn", "-sT", "-Pn", "-n", "--open", "--unprivileged", "-T0", "-T1", "-T2", "-T3"}
-    flags_int = {"--max-retries": (0, 2), "--max-rate": (1, 100), "--top-ports": (1, 100)}
-    flags_path = {"-oX", "-oN", "-iL"}
-    run_root = run_dir.resolve()
-    i, positional = 1, []
-    sawIL = False
-    port_flag = None
-    while i < len(argv):
-        a = argv[i]
-        if a in flags_plain:
-            i += 1
-        elif a in flags_int:
-            if i + 1 >= len(argv) or not re.fullmatch(r"\d{1,4}", argv[i + 1]) or not (flags_int[a][0] <= int(argv[i + 1]) <= flags_int[a][1]):
-                raise PolicyError(f"Refusing: bad value for {a}.")
-            i += 2
-        elif a == "-p":
-            if i + 1 >= len(argv) or not re.fullmatch(r"\d{1,5}", argv[i + 1]) or not (1 <= int(argv[i + 1]) <= 65535):
-                raise PolicyError("Refusing: -p must be exactly one port number.")
-            port_flag = int(argv[i + 1])
-            i += 2
-        elif a in flags_path:
-            if i + 1 >= len(argv):
-                raise PolicyError(f"Refusing: {a} needs a path.")
-            p = Path(argv[i + 1]).resolve()
-            if run_root not in p.parents:
-                raise PolicyError("Refusing: file path outside the run folder.")
-            if a == "-iL":
-                sawIL = True
-                try:
-                    lines = [l.strip() for l in p.read_text().splitlines() if l.strip()]
-                except OSError:
-                    raise PolicyError("Refusing: targets file unreadable.") from None
-                if not lines:
-                    raise PolicyError("Refusing: empty targets file.")
-                try:
-                    require_targets(net, lines)
-                except ScopeError as e:
-                    raise PolicyError(f"Refusing: {e}") from None
-            i += 2
-        elif a.startswith("-"):
-            raise PolicyError(f"Refusing: flag '{a}' is not on the allowlist.")
-        else:
-            positional.append(a)
-            i += 1
-    if sawIL and positional:
-        raise PolicyError("Refusing: unexpected extra target.")
-    if port_flag is not None:
-        if "--top-ports" in argv:
-            raise PolicyError("Refusing: -p and --top-ports cannot be combined.")
-        if sawIL or len(positional) != 1 or "/" in positional[0]:
-            raise PolicyError("Refusing: a single-port re-check must target exactly one device.")
+        return {"action": action, "cidr": str(net), "targets": [str(net)], "ports": []}
+    if action == "inventory_ports":
+        if not targets:
+            raise PolicyError("No devices to check yet.")
         try:
-            tgt = require_targets(net, [positional[0]])
+            clean = require_targets(net, targets)
         except ScopeError as e:
             raise PolicyError(f"Refusing: {e}") from None
-        if len(tgt) != 1:
-            raise PolicyError("Refusing: a single-port re-check must target exactly one device.")
-        return
-    if not sawIL and positional != [str(net)]:
+        return {"action": action, "cidr": str(net), "targets": clean, "ports": list(scanmod.HOME_PORTS)}
+    if action == "verify_check":
+        if single is None:
+            raise PolicyError("No single target for the re-check.")
+        ip, port = single
+        try:
+            host = require_targets(net, [ip])[0]
+        except ScopeError as e:
+            raise PolicyError(f"Refusing: {e}") from None
+        port = int(port)
+        if not (1 <= port <= 65535):
+            raise PolicyError("Refusing: a re-check must name exactly one door.")
+        return {"action": action, "cidr": str(net), "targets": [host], "ports": [port]}
+    raise PolicyError(f"No scan is defined for '{action}'.")
+
+
+def check_scan_plan(plan: dict, net, action: str, discovered: list[str] | None = None) -> None:
+    """Defence in depth: re-check the scan plan right before it runs."""
+    if not isinstance(plan, dict) or plan.get("action") != action:
+        raise PolicyError("Refusing: the waiting step was changed.")
+    scanmod.require_rfc1918_net(net)
+    if plan.get("cidr") != str(net):
         raise PolicyError("Refusing: the only target allowed is the confirmed subnet.")
+    targets = list(plan.get("targets") or [])
+    ports = list(plan.get("ports") or [])
+    if action == "inventory_discovery":
+        if targets != [str(net)] or ports:
+            raise PolicyError("Refusing: discovery may only look at the confirmed home network.")
+        return
+    try:
+        clean = require_targets(net, targets)
+    except ScopeError as e:
+        raise PolicyError(f"Refusing: {e}") from None
+    if action == "inventory_ports":
+        allowed = set(discovered or [])
+        if not clean or any(ip not in allowed for ip in clean):
+            raise PolicyError("Refusing: door checks may only use devices found on this home network.")
+        if ports != list(scanmod.HOME_PORTS):
+            raise PolicyError("Refusing: door checks may only use the built-in home port list.")
+        return
+    if action == "verify_check":
+        if len(clean) != 1 or len(ports) != 1 or not (1 <= int(ports[0]) <= 65535):
+            raise PolicyError("Refusing: a re-check must target exactly one device and one door.")
+        if discovered is not None and clean[0] not in discovered:
+            raise PolicyError("Refusing: that device was not found by the discovery step.")
+        return
+    raise PolicyError("Refusing: unknown scan step.")
 
 
 # ---------- command executor (swap out in tests) ----------
@@ -332,6 +304,7 @@ class Proposal:
     status: str = "pending"      # pending | running | done | declined | expired | error | cancelled
     plain: str = ""
     meta: dict = dataclasses.field(default_factory=dict)
+    plan: dict = dataclasses.field(default_factory=dict)
 
     def view(self, now: float) -> dict:
         spec = ALLOWED_ACTIONS[self.action]
@@ -345,25 +318,20 @@ class Proposal:
 class Backend:
     def __init__(self, cfg: dict, data_dir: Path, llm_mgr, app_dir: Path, nmap_path: str | None = None, npcap: bool | None = None,
                  executor=None, subnets: list[dict] | None = None, arp_text=None, local_ips: list[str] | None = None,
-                 clock=time.time, gpu=None, ssid_fn=None, vpn_fn=None, setup_runner=None):
+                 clock=time.time, gpu=None, ssid_fn=None, vpn_fn=None, setup_runner=None, scanner=None):
         self.cfg = cfg
         self.data_dir = Path(data_dir)
         self.runs_dir = self.data_dir / "runs"
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.llm_mgr = llm_mgr
         self.app_dir = Path(app_dir)
-        self.nmap = nmap_path if nmap_path is not None else netinfo.find_nmap(cfg.get("scan", {}).get("nmap_path"))
-        self.npcap = netinfo.npcap_present() if npcap is None else npcap
-        self.executor = executor if executor is not None else self._default_exec
+        self.scanner = scanner if scanner is not None else scanmod.BuiltinScanner()
+        self.executor = executor
         self.clock = clock
         self._detect_live = subnets is None
         self.candidates = subnets if subnets is not None else netinfo.detect_subnets()
         if not self.candidates:
             diaglog.log("WARN", "no_active_adapter", detail="no adapter with a default gateway was detected")
-        if not self.nmap:
-            diaglog.log("WARN", "nmap_missing", detail="Stage 1 will offer the arp -a fallback")
-        if not self.npcap:
-            diaglog.log("INFO", "npcap_missing", detail="unprivileged connect scans only")
         self._arp_text = arp_text
         self._local_ips = local_ips
         self.lock = threading.RLock()
@@ -400,7 +368,7 @@ class Backend:
     # ----- helpers -----
     @property
     def mode(self) -> str:
-        return "raw" if self.npcap else "connect"
+        return "builtin"
 
     def _ledger(self, event: str, **detail) -> None:
         row = {"time": dt.datetime.now().astimezone().isoformat(), "event": event, **detail}
@@ -486,8 +454,6 @@ class Backend:
                 continue
             if s.kind == "scan" and self.locked_net is None:
                 continue
-            if n == "inventory_ports" and not self.nmap:
-                continue
             if n in self.done or any(r not in self.done for r in s.requires):
                 continue
             out.append(n)
@@ -560,14 +526,10 @@ class Backend:
     # ----- proposals -----
     def _plain(self, action: str, **kw) -> str:
         if action == "inventory_discovery":
-            if not self.nmap:
-                return ("nmap is not installed, so this does not sweep the network. It only reads the address cache already on this PC "
-                        f"({self.locked_net}). That lists devices this PC has talked to recently, and it sends no packets. "
-                        "Install nmap for a full look. Nothing on any device is changed.")
-            return (f"Look for devices on your home network ({self.locked_net}) by sending a few harmless 'are you there?' pings. "
-                    "It only looks. It changes nothing on any device.")
+            return (f"Look around my home network ({self.locked_net}). Home Castle will find devices that are awake "
+                    "and note their names when it can. It only looks. It changes nothing on any device.")
         if action == "inventory_ports":
-            return (f"Politely check which of the 100 most common 'doors' (ports) answer on the {kw.get('n', 'found')} devices found. "
+            return (f"Politely check which common doors answer on the {kw.get('n', 'found')} devices found. "
                     "Read-only. No passwords are tried and nothing is changed.")
         if action == "verify_check":
             return f"Re-check just one door (port {kw['port']}) on one device ({kw['ip']}) to see whether it is still open. Nothing else is touched."
@@ -605,8 +567,6 @@ class Backend:
                 raise PolicyError("Confirm your subnet first (type it in the box).")
             if "cidr" in args and args["cidr"] != str(self.locked_net):
                 raise PolicyError(f"Refusing: proposed subnet '{args['cidr']}' is not the confirmed subnet {self.locked_net}.")
-            if not self.nmap and action != "inventory_discovery":
-                raise PolicyError("nmap is not installed, so this step cannot run. Install nmap from https://nmap.org/download.html and restart. Finding devices can still use the address cache.")
             self._assert_same_network()
         elif "cidr" in args:
             raise PolicyError("That action takes no subnet.")
@@ -631,33 +591,26 @@ class Backend:
         argv: list[str] = []
         meta: dict = {}
         plain = ""
+        plan: dict = {}
         if action == "inventory_discovery":
-            if not self.nmap:
-                argv = ["arp", "-a"]
-                targets = [f"{self.locked_net} (address cache on this PC only)"]
-                display = "arp -a"
-                plain = self._plain(action)
-            else:
-                argv = build_argv(action, self.nmap, self.locked_net, self.run_dir, self.cfg["scan"], self.mode)
-                targets = [f"{self.locked_net} ({self.locked_net.num_addresses} addresses)"]
-                check_argv(argv, self.locked_net, self.run_dir, self.nmap)
-                display = subprocess.list2cmdline(argv)
-                plain = self._plain(action)
+            plan = build_scan_plan(action, self.locked_net)
+            check_scan_plan(plan, self.locked_net, action)
+            targets = [f"{self.locked_net} ({self.locked_net.num_addresses} addresses)"]
+            display = f"Look around my home network ({self.locked_net})"
+            plain = self._plain(action)
         elif action == "inventory_ports":
             if not self.discovered:
                 raise PolicyError("Discovery found no hosts to scan.")
             targets = require_targets(self.locked_net, self.discovered)
-            tf = self.run_dir / "targets.txt"
-            tf.write_text("\n".join(targets) + "\n", encoding="utf-8")
-            argv = build_argv(action, self.nmap, self.locked_net, self.run_dir, self.cfg["scan"], self.mode, tf)
-            check_argv(argv, self.locked_net, self.run_dir, self.nmap)
-            display = subprocess.list2cmdline(argv)
+            plan = build_scan_plan(action, self.locked_net, targets)
+            check_scan_plan(plan, self.locked_net, action, self.discovered)
+            display = f"Check common doors on {len(targets)} home devices"
             plain = self._plain(action, n=len(targets))
         elif action == "verify_check":
-            argv = build_argv(action, self.nmap, self.locked_net, self.run_dir, self.cfg["scan"], self.mode, single=(finding["device_ip"], finding["port"]), tag=pid)
-            check_argv(argv, self.locked_net, self.run_dir, self.nmap)
+            plan = build_scan_plan(action, self.locked_net, single=(finding["device_ip"], finding["port"]))
+            check_scan_plan(plan, self.locked_net, action, self.discovered)
             targets = [f"{finding['device_ip']}:{finding['port']}"]
-            display = subprocess.list2cmdline(argv)
+            display = f"Re-check one door on {finding['device_ip']}"
             plain = self._plain(action, ip=finding["device_ip"], port=finding["port"])
             meta = {"finding_id": finding["id"], "title": finding["title"]}
         elif action == "download_model":
@@ -691,9 +644,9 @@ class Backend:
             display = subprocess.list2cmdline(argv)
             targets = [remmod.TASK_NAME]
             plain = self._plain(action)
-        scan_mode = "arp" if argv == ["arp", "-a"] else self.mode
+        scan_mode = self.mode if spec.kind == "scan" else "setup"
         prop = Proposal(pid, action, argv, display, str(self.locked_net) if self.locked_net else "", targets, scan_mode, origin,
-                        self.clock(), spec.elevatable and bool(self.nmap) and self.npcap and sys.platform == "win32", plain=plain, meta=meta)
+                        self.clock(), False, plain=plain, meta=meta, plan=plan)
         if self._vpn() and spec.kind == "scan":
             prop.meta["vpn"] = self._vpn()
         self.proposals[pid] = prop
@@ -745,11 +698,7 @@ class Backend:
                 if p.action in self.done or any(r not in self.done for r in spec.requires):
                     raise PolicyError("Out of order.")
                 self._assert_same_network()
-                if p.argv == ["arp", "-a"]:
-                    if self.nmap:
-                        raise PolicyError("nmap is installed, so the address-cache fallback is not used.")
-                else:
-                    check_argv(p.argv, self.locked_net, self.run_dir, self.nmap)
+                check_scan_plan(p.plan, self.locked_net, p.action, self.discovered)
             elif p.action in ("schedule_reminder", "remove_reminder"):
                 remmod.check_argv(p.argv, self.data_dir)
             if elevated and not p.elevation_available:
@@ -769,12 +718,14 @@ class Backend:
 
     # ----- jobs -----
     def _previous_seconds(self, action: str):
-        for d in sorted([d for d in self.runs_dir.iterdir() if d.is_dir() and d.name < (self.run_id or "~")], reverse=True)[:3]:
+        for d in sorted([d for d in self.runs_dir.iterdir() if d.is_dir() and d.name < (self.run_id or "~")], reverse=True):
             try:
                 for line in reversed((d / "ledger.jsonl").read_text(encoding="utf-8").splitlines()):
                     r = json.loads(line)
-                    if r.get("event") == "nmap_finished" and r.get("action") == action and r.get("exit_code") == 0:
-                        return float(r["seconds"])
+                    if r.get("event") in ("scan_finished", "nmap_finished") and r.get("action") == action and r.get("exit_code", 0) == 0:
+                        seconds = float(r["seconds"])
+                        if seconds > 0:
+                            return seconds
             except (OSError, ValueError, KeyError):
                 continue
         return None
@@ -782,10 +733,10 @@ class Backend:
     def _estimate(self, p: Proposal) -> dict:
         """Rough time estimate shown with the progress bar. Uses your last scan if there is one, else a plain guess."""
         prev = self._previous_seconds(p.action)
-        if prev:
+        if prev is not None:
             return {"seconds": max(5, int(prev * 1.2)), "basis": "your last scan"}
         n = len(self.discovered)
-        guess = {"inventory_discovery": max(20, self.locked_net.num_addresses // 4) if self.locked_net else 30, "inventory_ports": 15 + 3 * n, "verify_check": 8}.get(p.action, 30)
+        guess = {"inventory_discovery": max(12, (self.locked_net.num_addresses // 16) if self.locked_net else 20), "inventory_ports": 8 + 2 * n, "verify_check": 5}.get(p.action, 20)
         return {"seconds": int(guess), "basis": "a rough guess"}
 
     def _start_job(self, label: str, fn, estimate: dict | None = None, cancellable: bool = False, elevated: bool = False) -> None:
@@ -810,17 +761,13 @@ class Backend:
         threading.Thread(target=runner, daemon=True).start()
 
     def cancel(self) -> dict:
-        """Stop a running scan: ends the nmap child process. Elevated (UAC) scans cannot be stopped from here; the scan is read-only and ends by itself."""
+        """Stop a running built-in scan. The look is read-only and ends as soon as the current check finishes."""
         with self.lock:
             j = self.job
             if j.get("status") != "running" or not j.get("cancellable"):
                 raise PolicyError("There is no scan to cancel right now.")
-            if j.get("elevated"):
-                return {"cancelled": False, "reason": "This scan was started with administrator permission, so Windows does not let this app stop it. It is read-only and will end by itself; you can also end nmap in Task Manager."}
             self._cancel.set()
-            proc = self._proc
-        stop_process(proc)
-        diaglog.log("INFO", "cancel_kill", result="requested", pid=getattr(proc, "pid", None))
+        diaglog.log("INFO", "cancel_requested", result="builtin-scan")
         return {"cancelled": True}
 
     def _progress(self, phase, done, total):
@@ -851,81 +798,103 @@ class Backend:
         p.status = "done"
 
     def _do_scan(self, p: Proposal, elevated: bool) -> None:
-        if p.argv == ["arp", "-a"]:
-            try:
-                self._do_arp(p)
-            except PolicyError:
-                p.status = "error"
-                raise
-            return
         t0 = self.clock()
         try:
-            rc = self.executor(p.argv, elevated, self.run_dir / f"{p.action}-{p.id}.log" if p.action == "verify_check" else self.run_dir / f"{p.action}.log")
+            check_scan_plan(p.plan, self.locked_net, p.action, self.discovered)
+            self._assert_same_network()
+            if p.action == "inventory_discovery":
+                self._run_discovery(p)
+            elif p.action == "inventory_ports":
+                self._run_ports(p)
+            elif p.action == "verify_check":
+                self._run_verify(p)
+            else:
+                raise PolicyError("Refusing: unknown scan step.")
+        except scanmod.ScanCancelled:
+            p.status = "cancelled"
+            self._ledger("scan_cancelled", action=p.action, seconds=round(self.clock() - t0, 1))
+            raise Cancelled()
         except PolicyError:
             p.status = "error"
             raise
+        except Exception as e:
+            p.status = "error"
+            raise PolicyError("The look around did not finish.") from e
         secs = round(self.clock() - t0, 1)
         if self._cancel.is_set():
             p.status = "cancelled"
             self._ledger("scan_cancelled", action=p.action, seconds=secs)
             raise Cancelled()
-        self._ledger("nmap_finished", action=p.action, exit_code=rc, seconds=secs, elevated=elevated)
-        diaglog.log("INFO" if rc == 0 else "ERROR", "stage_command", action=p.action, exit_code=rc, seconds=secs, elevated=elevated)
+        self._ledger("scan_finished", action=p.action, exit_code=0, seconds=secs, elevated=False)
+        diaglog.log("INFO", "stage_scan", action=p.action, seconds=secs)
         if p.action == "verify_check":
-            xml = Path(p.argv[p.argv.index("-oX") + 1])
-        else:
-            xml = self.run_dir / ("discovery.xml" if p.action == "inventory_discovery" else "ports.xml")
-        if rc != 0 or not xml.is_file():
-            p.status = "error"
-            raise PolicyError(f"nmap exited with code {rc} and no results file. See {p.action}.log in the run folder.")
-        if p.action == "verify_check":
-            self._after_verify(p, xml)
             return
         with self.lock:
             self.done.add(p.action)
             p.status = "done"
         self._after_scan(p.action)
 
-    def _after_verify(self, p: Proposal, xml: Path) -> None:
-        f = next((x for x in self.findings if x["id"] == p.meta["finding_id"]), None)
-        hosts = inv.parse_nmap_xml(xml)
-        still = bool(f) and any(h["ip"] == f["device_ip"] and any(pp["port"] == f["port"] for pp in h["ports"]) for h in hosts)
-        result = "still_open" if still else "verified_closed"
+    def _arp_rows(self) -> list[dict]:
+        text = self._arp_text if self._arp_text is not None else netinfo.read_arp_text()
+        if self.run_dir:
+            (self.run_dir / "arp.txt").write_text(text or "", encoding="utf-8", errors="replace")
+        return inv.parse_arp_table(text, self.locked_net)
+
+    def _local(self) -> list[str]:
+        return self._local_ips if self._local_ips is not None else netinfo.local_ipv4s(self.candidates)
+
+    def _run_discovery(self, p: Proposal) -> None:
+        hosts = self.scanner.discover(self.locked_net, cancel=self._cancel, progress=self._progress,
+                                      arp_rows=self._arp_rows(), local_ips=self._local())
+        for h in hosts:
+            if h.get("hostname"):
+                h["hostname"] = inv.clean(h["hostname"])
+            if h.get("vendor"):
+                h["vendor"] = inv.clean(h["vendor"])
+        (self.run_dir / "discovery.json").write_text(json.dumps(hosts, indent=2), encoding="utf-8")
         with self.lock:
-            self.verifications[p.meta["finding_id"]] = {"result": result, "at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
+            self.discovered = [h["ip"] for h in hosts if h.get("state") == "up"]
+
+    def _run_ports(self, p: Proposal) -> None:
+        hosts = list(p.plan.get("targets") or self.discovered)
+        rows = self.scanner.scan_ports(self.locked_net, hosts, cancel=self._cancel, progress=self._progress)
+        (self.run_dir / "ports.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+
+    def _run_verify(self, p: Proposal) -> None:
+        ip, port = p.plan["targets"][0], int(p.plan["ports"][0])
+        result = self.scanner.check_port(self.locked_net, ip, port, cancel=self._cancel)
+        (self.run_dir / f"verify-{p.id}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        self._after_verify(p, result)
+
+    def _after_verify(self, p: Proposal, result: dict) -> None:
+        f = next((x for x in self.findings if x["id"] == p.meta["finding_id"]), None)
+        still = bool(f) and bool(result.get("open")) and result.get("ip") == f["device_ip"] and int(result.get("port") or 0) == int(f["port"])
+        outcome = "still_open" if still else "verified_closed"
+        with self.lock:
+            self.verifications[p.meta["finding_id"]] = {"result": outcome, "at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
             self.findings = findmod.derive_findings(self.inventory, self.verifications)
             p.status = "done"
         (self.run_dir / "verifications.json").write_text(json.dumps(self.verifications, indent=2), encoding="utf-8")
-        self._ledger("verify_result", finding=p.meta["finding_id"], result=result)
+        self._ledger("verify_result", finding=p.meta["finding_id"], result=outcome)
 
-    def _do_arp(self, p: Proposal) -> None:
-        """Approved no-nmap fallback: read this PC's ARP cache. Sends no packets."""
-        t0 = self.clock()
-        if p.argv != ["arp", "-a"]:
-            p.status = "error"
-            raise PolicyError("Refusing: the no-nmap fallback may only run arp -a.")
-        self._assert_same_network()
-        text = self._arp_text if self._arp_text is not None else netinfo.read_arp_text()
-        (self.run_dir / "arp.txt").write_text(text or "", encoding="utf-8", errors="replace")
-        if self._cancel.is_set():
-            p.status = "cancelled"
-            self._ledger("scan_cancelled", action=p.action, seconds=round(self.clock() - t0, 1))
-            raise Cancelled()
-        self._ledger("arp_fallback_finished", action=p.action, seconds=round(self.clock() - t0, 1))
-        diaglog.log("INFO", "arp_fallback", seconds=round(self.clock() - t0, 1))
-        with self.lock:
-            self.done.add(p.action)
-            p.status = "done"
-        self._after_scan(p.action, arp_only=True)
+    def _load_scan_hosts(self, name: str) -> list[dict]:
+        path = self.run_dir / name
+        if not path.is_file():
+            return []
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return data if isinstance(data, list) else []
 
     def _after_scan(self, action: str, arp_only: bool = False) -> None:
-        disc = [] if arp_only or not (self.run_dir / "discovery.xml").is_file() else inv.parse_nmap_xml(self.run_dir / "discovery.xml")
-        ports = inv.parse_nmap_xml(self.run_dir / "ports.xml") if (self.run_dir / "ports.xml").is_file() else []
+        disc = self._load_scan_hosts("discovery.json")
+        ports = self._load_scan_hosts("ports.json")
         arp_text = self._arp_text if self._arp_text is not None else netinfo.read_arp_text()
         arp = inv.parse_arp_table(arp_text, self.locked_net)
         with self.lock:
             if disc:
-                self.discovered = [h["ip"] for h in disc if h["state"] == "up"]
+                self.discovered = [h["ip"] for h in disc if h.get("state") == "up"]
             elif arp_only:
                 self.discovered = [a["ip"] for a in arp]
         known = {}
@@ -942,7 +911,7 @@ class Backend:
         (self.run_dir / "inventory.json").write_text(json.dumps(cur, indent=2), encoding="utf-8")
         (self.run_dir / "diff.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
         env = {"run_id": self.run_id, "time_local": dt.datetime.now().astimezone().isoformat(), "hardware": {**netinfo.hardware_info(), "detected": hardware.detect(self.data_dir)},
-               "is_admin": netinfo.is_admin(), "nmap": self.nmap, "npcap": self.npcap, "scan_mode": "arp" if arp_only else self.mode, "subnet": str(self.locked_net),
+               "is_admin": netinfo.is_admin(), "scanner": "builtin", "scan_mode": self.mode, "subnet": str(self.locked_net),
                "llm": self.llm_mgr.describe(), "scan_cfg": self.cfg["scan"]}
         (self.run_dir / "env.json").write_text(json.dumps(env, indent=2), encoding="utf-8")
         tpl = self.app_dir / "prompts" / "feedback-template.md"
@@ -954,7 +923,7 @@ class Backend:
             self.new_keys |= new_keys
             self.findings = findmod.derive_findings(cur, self.verifications)
         (self.run_dir / "findings.json").write_text(json.dumps(self.findings, indent=2), encoding="utf-8")
-        builtin = inv.plain_summary(cur, d, limited=arp_only)
+        builtin = inv.plain_summary(cur, d, limited=False)
         wrote_model = False
         client = self.llm_mgr.client
         if self.cfg.get("auto_summarize", True) and client is not None and getattr(client, "name", "") != "stub":
@@ -996,7 +965,7 @@ class Backend:
         if hasattr(self.llm_mgr, "touch"):
             self.llm_mgr.touch()
         tpl = (self.app_dir / "prompts" / "stage1-summarize.md").read_text(encoding="utf-8")
-        scan_text = "host discovery only (nmap -sn)" + (" plus TCP connect scan of top 100 ports" if "inventory_ports" in self.done else "")
+        scan_text = "built-in home network look" + (" plus a read-only check of common doors" if "inventory_ports" in self.done else "")
         prompt = (tpl.replace("{{SUBNET}}", str(self.locked_net)).replace("{{SCAN_FLAGS}}", scan_text)
                   .replace("{{PORTS_PRESENT}}", str(bool(self.inventory and self.inventory["port_data_present"])))
                   .replace("{{DIFF_JSON}}", json.dumps(self.diff, separators=(",", ":")))
@@ -1116,18 +1085,22 @@ class Backend:
     # ----- UI state -----
     def setup_checks(self) -> list[dict]:
         w2 = netinfo.webview2_present()
+        model_ok = self.llm_mgr.client is not None
+        model_detail = self.llm_mgr.message or ""
+        if self.llm_mgr.state in ("needs_setup", "model_missing"):
+            model_detail = "The local helper is not ready yet. You can still use Practice offline, or choose a helper on the setup card."
+        elif self.llm_mgr.state == "starting":
+            model_detail = "The local helper is starting."
+        elif self.llm_mgr.state == "unloaded":
+            model_detail = "The local helper is asleep and will wake when you chat."
+        elif self.llm_mgr.state == "ready":
+            model_detail = "Ready."
         return [
-            {"id": "nmap", "ok": bool(self.nmap), "label": "nmap",
-             "detail": self.nmap or "not installed. A full sweep needs nmap. Until then, Approve the address-cache card (fewer devices, no packets sent).",
-             "link": "https://nmap.org/download.html"},
-            {"id": "npcap", "ok": self.npcap, "label": "Npcap (optional, better host discovery)",
-             "detail": "found" if self.npcap else "not installed. Home Castle does not bundle Npcap. Scans stay unprivileged and find fewer devices.",
-             "link": "https://nmap.org/download.html"},
-            {"id": "webview2", "ok": w2 is not False, "label": "Edge WebView2",
-             "detail": {True: "found", False: "not installed. The app window needs it. Install the Evergreen runtime, then restart. Windows 11 usually already has it.", None: "not checked on this system"}[w2],
-             "link": "https://developer.microsoft.com/microsoft-edge/webview2/"},
-            {"id": "model", "ok": self.llm_mgr.client is not None, "label": "Local model",
-             "detail": f"{self.llm_mgr.state}: {self.llm_mgr.message}", "link": None},
+            {"id": "webview2", "ok": w2 is not False, "label": "Window support",
+             "detail": {True: "Ready.", False: "Windows needs Microsoft Edge WebView2 to show this window. Windows 11 usually already has it.", None: "Not checked on this system."}[w2],
+             "link": "https://developer.microsoft.com/microsoft-edge/webview2/" if w2 is False else None},
+            {"id": "model", "ok": model_ok or self.llm_mgr.state in ("needs_setup", "model_missing", "starting", "unloaded"), "label": "Local helper",
+             "detail": model_detail, "link": None},
         ]
 
     def steps(self) -> list[dict]:
@@ -1136,11 +1109,11 @@ class Backend:
             return "done" if ok else ("current" if cur else "todo")
         s = self.locked_net is not None
         return [
-            {"id": "setup", "label": "nmap installed" if self.nmap else "nmap missing (limited look available)", "status": "done" if self.nmap else "todo"},
-            {"id": "subnet", "label": "Confirm subnet", "status": st(s, not s)},
+            {"id": "setup", "label": "Home network finder ready", "status": "done"},
+            {"id": "subnet", "label": "Confirm your home network", "status": st(s, not s)},
             {"id": "discovery", "label": "Find devices", "status": st("inventory_discovery" in self.done, s and "inventory_discovery" not in self.done)},
-            {"id": "ports", "label": "Common ports (optional)" if self.nmap else "Common ports (needs nmap)",
-             "status": st("inventory_ports" in self.done, bool(self.nmap) and "inventory_discovery" in self.done and "inventory_ports" not in self.done)},
+            {"id": "ports", "label": "Check common doors",
+             "status": st("inventory_ports" in self.done, "inventory_discovery" in self.done and "inventory_ports" not in self.done)},
             {"id": "summary", "label": "Summary", "status": st(self.summary is not None, "inventory_discovery" in self.done and self.summary is None)},
             {"id": "feedback", "label": "Feedback + zip", "status": st(self.last_zip is not None, self.summary is not None)},
         ]
@@ -1177,19 +1150,38 @@ class Backend:
                                  "llm_ready": self.llm_mgr.client is not None, "pending": pending,
                                  "has_previous": bool(self.diff and self.diff.get("has_previous")), "error": self.job.get("status") == "error"})
 
+    def _plain_llm_message(self) -> str:
+        st = self.llm_mgr.state
+        msg = self.llm_mgr.message or ""
+        if st == "needs_setup":
+            return "Choose a helper on the setup card, or use Practice offline."
+        if st == "model_missing":
+            return "The helper file is not downloaded yet."
+        if st == "starting":
+            return "The helper is starting."
+        if st == "unloaded":
+            return "The helper is asleep and will wake when you chat."
+        if st == "ready" and "practice mode" in msg:
+            return "Practice mode is on. Nothing was downloaded."
+        if st == "ready":
+            return "Ready."
+        if st == "error":
+            return "The helper could not start. You can still use Next step, or try Practice offline."
+        return "The helper status is unknown."
+
     def status(self) -> dict:
         st = self.llm_mgr.state
         dot = "green" if st == "ready" else ("red" if st == "error" else "amber")
         msg = self.llm_mgr.message or ""
         if st == "ready" and "FAILED" in msg:
             dot = "amber"
-        label = {"ready": "Model ready", "starting": "Model loading", "unloaded": "Model asleep (wakes when you chat)", "needs_setup": "Model needs setup",
-                 "model_missing": "Model not downloaded", "error": "Model problem"}.get(st, st)
+        label = {"ready": "Helper ready", "starting": "Helper starting", "unloaded": "Helper asleep (wakes when you chat)", "needs_setup": "Choose a helper",
+                 "model_missing": "Helper not downloaded", "error": "Helper problem"}.get(st, "Helper status unknown")
         net = self._cached("netblock", lambda: self.home_status())
         cand = self._cand_for_status()
         downloading = self.job.get("status") == "running" and self.job.get("label") == "Downloading model"
         out = {"model": {"dot": dot, "label": label, "state": st, "can_restart": hasattr(self.llm_mgr, "restart")},
-               "tools": {"nmap": bool(self.nmap), "npcap": bool(self.npcap), "mode": "Npcap (full discovery)" if self.npcap else "basic (unprivileged)"},
+               "tools": {"scanner": "builtin", "mode": "Built-in home network finder"},
                "network": {"ssid": (net.get("current") or {}).get("ssid"), "cidr": (cand or {}).get("cidr"), "adapter": (cand or {}).get("alias"),
                            "home": {"status": net["status"], "reasons": net.get("reasons", []), "plain": net.get("plain")}, "vpn": self._vpn()},
                "offline": {"offline": not downloading, "label": "Offline: nothing leaves this PC" if not downloading else "Online: downloading the model (the only time the internet is used)"}}
@@ -1207,7 +1199,7 @@ class Backend:
             writable = False
         free = hardware.free_disk_bytes(self.data_dir)
         net = self.home_status()
-        facts = {"nmap": self.nmap, "npcap": self.npcap, "model_state": self.llm_mgr.state, "model_message": self.llm_mgr.message,
+        facts = {"model_state": self.llm_mgr.state, "model_message": self.llm_mgr.message,
                  "subnets_found": bool(self.candidates), "home_status": net["status"], "vpn": self._vpn(),
                  "disk_free_gb": round(free / 1e9, 1) if free is not None else None, "data_writable": writable,
                  "loopback_only": getattr(self, "bound_host", "127.0.0.1") == "127.0.0.1",
@@ -1350,7 +1342,11 @@ class Backend:
                 "allowed_now": self.allowed_now(False), "pending": pend, "job": job, "summary": self.summary,
                 "inventory": ann, "diff": self.diff, "changes": histmod.describe_diff(self.diff, self._name_of), "findings": findings_now,
                 "spotlight": self.devices.spotlight(ann), "run_dir": str(self.run_dir) if self.run_dir else None,
-                "history": self.history[-30:], "last_zip": self.last_zip, "llm": {"state": self.llm_mgr.state, "message": self.llm_mgr.message},
+                "history": self.history[-30:], "last_zip": self.last_zip,
+                "llm": {"state": self.llm_mgr.state, "message": self._plain_llm_message(),
+                        "needs_choice": self.llm_mgr.state in ("needs_setup", "model_missing"),
+                        "label": {"ready": "Ready", "starting": "Starting", "unloaded": "Asleep", "needs_setup": "Choose a helper",
+                                  "model_missing": "Not downloaded yet", "error": "Needs attention"}.get(self.llm_mgr.state, "Unknown")},
                 "status": self.status(), "settings": self.settings.view(), "chips": self._chips(), "starter_chips": chipsmod.STARTER, "device_types": [{"id": t, "label": devmod.TYPE_LABELS[t], "icon": devmod.ICONS[t]} for t in devmod.TYPES]}
 
 

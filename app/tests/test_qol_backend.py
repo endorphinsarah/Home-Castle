@@ -144,8 +144,8 @@ def test_verify_is_gated_single_target_and_does_not_consume_the_stage(make):
     calls_before = len(b.ex.calls)
     prop = b.verify("telnet_open@192.168.1.31:23")
     assert prop["action"] == "verify_check" and prop["target_count"] == 1 and "Re-check just one door (port 23)" in prop["plain"]
-    argv = prop["command"]
-    assert "-p 23" in argv and argv.rstrip().endswith("192.168.1.31") and "-sT" in argv and "-iL" not in argv and "/" not in argv.split()[-1]
+    command = prop["command"]
+    assert "Re-check one door" in command and "192.168.1.31" in command and "8.8.8.8" not in command
     assert len(b.ex.calls) == calls_before                    # nothing ran until Approve
     b.ex.verify_open = True
     b.approve(prop["id"])
@@ -185,18 +185,25 @@ def test_model_can_never_propose_verify_or_reminder(make):
     assert not {"verify_check", "schedule_reminder", "remove_reminder"} & set(b.allowed_now(False))
 
 
-def test_check_argv_single_port_shape_is_strict(make, tmp_path):
+def test_verify_scan_plan_is_strict(make):
     b = make()
     b.confirm_subnet(0, "192.168.1.0/24")
-    net, rd, nm = b.locked_net, b.run_dir, "/usr/bin/nmap"
-    ok = [nm, "-sT", "-Pn", "-p", "23", "--open", "-T3", "--max-retries", "1", "--max-rate", "100", "-n", "-oX", str(rd / "v.xml"), "-oN", str(rd / "v.txt"), "192.168.1.31"]
-    be.check_argv(ok, net, rd, nm)
-    bad = {"public host": ok[:-1] + ["8.8.8.8"], "cidr": ok[:-1] + ["192.168.1.0/24"], "two hosts": ok + ["192.168.1.9"], "port 0": ["0" if a == "23" else a for a in ok],
-           "port range": ["1-1000" if a == "23" else a for a in ok], "port 70000": ["70000" if a == "23" else a for a in ok], "top-ports plus -p": ok + ["--top-ports", "10"],
-           "script": ok[:1] + ["--script", "vuln"] + ok[1:], "-p with the subnet": [x for x in ok[:-1]] + [str(net)], "out dir": [str(tmp_path / "o.xml") if a == str(rd / "v.xml") else a for a in ok]}
-    for name, argv in bad.items():
+    net = b.locked_net
+    ok = be.build_scan_plan("verify_check", net, single=("192.168.1.31", 23))
+    be.check_scan_plan(ok, net, "verify_check", ["192.168.1.31"])
+    bad = {
+        "public host": {**ok, "targets": ["8.8.8.8"]},
+        "cidr": {**ok, "targets": ["192.168.1.0/24"]},
+        "two hosts": {**ok, "targets": ["192.168.1.31", "192.168.1.9"]},
+        "port 0": {**ok, "ports": [0]},
+        "port 70000": {**ok, "ports": [70000]},
+        "wrong action": {**ok, "action": "inventory_ports"},
+        "unknown device": ok,
+    }
+    for name, plan in bad.items():
+        discovered = ["192.168.1.20"] if name == "unknown device" else ["192.168.1.31"]
         with pytest.raises(PolicyError):
-            be.check_argv(argv, net, rd, nm)
+            be.check_scan_plan(plan, net, "verify_check", discovered)
 
 
 def test_differential_summary_uses_previous_run_and_nicknames(make, tmp_path):
@@ -232,23 +239,18 @@ def test_nickname_flow_over_http_persists_and_shrinks_spotlight(http, tmp_path):
 
 
 # ---------- cancel ----------
-@pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX shell script as a fake nmap")
-def test_cancel_kills_the_nmap_child_cleanly(make, tmp_path):
-    script = tmp_path / "fakenmap.sh"
-    script.write_text("#!/bin/sh\nsleep 60\n")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    b = make(nmap=str(script), executor=None)
-    assert b.executor == b._default_exec
+def test_cancel_stops_the_builtin_scan_cleanly(make):
+    b = make()
+    b.scanner.hold = threading.Event()
     b.confirm_subnet(0, "192.168.1.0/24")
     b.approve(b.propose_next()["id"])
     t0 = time.time()
-    while b._proc is None and time.time() - t0 < 5:
+    while not b.ex.calls and time.time() - t0 < 5:
         time.sleep(0.02)
-    proc = b._proc
-    assert proc is not None and proc.poll() is None and b.state()["job"]["cancellable"] is True
+    assert b.ex.calls and b.state()["job"]["cancellable"] is True
     assert b.cancel() == {"cancelled": True}
+    b.scanner.hold.set()
     assert wait_job(b)["status"] == "cancelled"
-    assert proc.poll() is not None                              # the child process is really gone
     assert "inventory_discovery" not in b.done and "scan_cancelled" in ledger_events(b)
     assert b.propose_next()["action"] == "inventory_discovery"  # can start again
 
@@ -257,9 +259,6 @@ def test_cancel_when_nothing_running_and_for_elevated_jobs(make):
     b = make()
     with pytest.raises(PolicyError, match="no scan to cancel"):
         b.cancel()
-    b.job = {"status": "running", "cancellable": True, "elevated": True}
-    r = b.cancel()
-    assert r["cancelled"] is False and "administrator" in r["reason"] and not b._cancel.is_set()
     b.job = {"status": "running", "cancellable": False}
     with pytest.raises(PolicyError):
         b.cancel()
@@ -268,17 +267,21 @@ def test_cancel_when_nothing_running_and_for_elevated_jobs(make):
 def test_scan_progress_has_time_estimate_and_uses_last_run_when_known(make, tmp_path):
     gate = threading.Event()
     b = make()
-    orig = b.executor
-    b.executor = lambda *a, **k: (gate.wait(5), orig(*a, **k))[1]
+    b.scanner.hold = gate
     b.confirm_subnet(0, "192.168.1.0/24")
     b.approve(b.propose_next()["id"])
     j = b.state()["job"]
-    assert j["estimate"]["basis"] == "a rough guess" and j["estimate"]["seconds"] >= 20 and j["cancellable"] is True
+    assert j["estimate"]["basis"] == "a rough guess" and j["estimate"]["seconds"] >= 12 and j["cancellable"] is True
     gate.set()
     wait_job(b)
+    # Drop the just-finished run so a 0-second fake scan cannot hide the planted previous timing.
+    if b.run_dir and b.run_dir.is_dir():
+        for child in b.run_dir.iterdir():
+            child.unlink()
+        b.run_dir.rmdir()
     old = tmp_path / "runs" / "20200101-000000"
     old.mkdir(parents=True)
-    (old / "ledger.jsonl").write_text(json.dumps({"event": "nmap_finished", "action": "inventory_discovery", "exit_code": 0, "seconds": 50.0}) + "\n")
+    (old / "ledger.jsonl").write_text(json.dumps({"event": "scan_finished", "action": "inventory_discovery", "exit_code": 0, "seconds": 50.0}) + "\n")
     b2 = make()
     b2.confirm_subnet(0, "192.168.1.0/24")
     p = b2.propose_next()
@@ -345,11 +348,12 @@ def test_settings_endpoint_validates_and_logs(http):
 
 
 def test_selfcheck_endpoint_reports_each_known_failure(http):
-    b, s = http(nmap="")
+    b, s = http()
     j = json.loads(call(s, "POST", "/api/selfcheck", {}, H)[2])
     rows = {r["id"]: r for r in j["rows"]}
-    assert j["overall"] == "bad" and rows["nmap"]["level"] == "bad" and "Install nmap" in rows["nmap"]["next_step"] and rows["local_only"]["level"] == "ok"
-    assert rows["npcap"]["level"] == "warn" and rows["network"]["level"] == "ok"
+    assert "nmap" not in rows and "npcap" not in rows
+    assert rows["scanner"]["level"] == "ok" and rows["local_only"]["level"] == "ok"
+    assert rows["network"]["level"] == "ok"
 
 
 class StateMgr(FakeMgr):
@@ -408,7 +412,7 @@ def test_status_block_shows_ssid_cidr_tools_and_home_state(make):
     b = make()
     s = b.status()
     assert s["network"]["ssid"] == "HomeWifi" and s["network"]["cidr"] == "192.168.1.0/24" and s["network"]["home"]["status"] == "unsaved"
-    assert s["tools"]["nmap"] is True and s["tools"]["npcap"] is False and "basic" in s["tools"]["mode"]
+    assert s["tools"]["scanner"] == "builtin" and "Built-in" in s["tools"]["mode"]
     b.confirm_subnet(0, "192.168.1.0/24")
     b._net_cache.clear()
     assert b.status()["network"]["home"]["status"] == "match"

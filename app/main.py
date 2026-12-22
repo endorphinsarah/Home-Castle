@@ -31,7 +31,7 @@ APP_MUTEX_NAME = "HomeCastleAppMutex"
 _APP_MUTEX = None
 # Permanent releases are X.Y.Z with a single-digit patch (0..9) and no -alpha suffix.
 # Each new release increments the patch by 1; after 0.1.9 the next version is 0.2.0.
-APP_VERSION = "0.1.3"
+APP_VERSION = "0.1.4"
 UI_ASSETS = ("index.html", "app.js", "boot.js", "style.css")
 
 
@@ -129,7 +129,7 @@ def selftest() -> int:
     except Exception as e:
         problems.append(f"log/data dir: {e}")
     for name in ("auditlog", "backend", "chips", "devices", "diaglog", "errors", "findings", "gpu_free", "hardware", "history",
-                 "inventory", "llm", "netident", "netinfo", "reminder", "report", "scope", "select_model", "settings",
+                 "inventory", "llm", "netident", "netinfo", "reminder", "report", "scanner", "scope", "select_model", "settings",
                  "single_instance", "webview", "winproc"):
         try:
             __import__(name)
@@ -183,7 +183,7 @@ def selftest() -> int:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
         mgr = llmmod.LLMManager({**cfg, "backend": "stub"}, APP_DIR, dd)
-        b = be.Backend(cfg, dd, mgr, APP_DIR, nmap_path="", npcap=False, subnets=[])
+        b = be.Backend(cfg, dd, mgr, APP_DIR, subnets=[])
         token = secrets.token_urlsafe(32)
         srv = be.make_server(b, token, APP_DIR / "ui")
         port = srv.server_address[1]
@@ -293,7 +293,6 @@ def main(argv=None) -> int:
     ap.add_argument("--selftest", action="store_true", help="import the app, load config and the model manifest, then exit")
     ap.add_argument("--browser", action="store_true", help="open in your default browser instead of the native window (dev)")
     ap.add_argument("--backend", choices=["llamacpp", "ollama", "stub"], help="override the model backend from config (stub = practice mode, no download)")
-    ap.add_argument("--nmap", help="path to nmap(.exe)")
     ap.add_argument("--dev-subnet", help="non-Windows dev only: pretend adapter, e.g. 192.168.1.20/24")
     ap.add_argument("--remind", action="store_true", help="show the re-check reminder message and exit (used by the optional scheduled task; never scans)")
     ap.add_argument("--allow-multiple", action="store_true", help="dev only: skip the single-instance lock")
@@ -333,8 +332,6 @@ def main(argv=None) -> int:
         return 1
     if args.backend:
         cfg["backend"] = args.backend
-    if args.nmap:
-        cfg["scan"]["nmap_path"] = args.nmap
     os.environ["DO_NOT_TRACK"] = "1"
 
     mgr = llmmod.LLMManager(cfg, APP_DIR, dd)
