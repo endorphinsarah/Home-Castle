@@ -444,7 +444,7 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
                 diaglog.log("ERROR", "model_download_disk", free=free, need=need)
             except Exception:
                 pass
-            raise LLMError(f"Not enough free disk space: need about {need / 1e9:.1f} GB more, only {free / 1e9:.1f} GB free.")
+            raise LLMError("Your computer needs a bit more free storage space to download the helper.")
     req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
     try:
         resp = opener(req, timeout=60)
@@ -454,7 +454,7 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
             diaglog.exception("model_download_network", e)
         except Exception:
             pass
-        raise LLMError(f"Model download failed: {e}") from None
+        raise LLMError("The helper download did not finish. You can try again.") from None
     with resp as r:
         status = getattr(r, "status", 200)
         if status >= 400:
@@ -463,7 +463,7 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
                 diaglog.log("ERROR", "model_download_http", status=status)
             except Exception:
                 pass
-            raise LLMError(f"Model download HTTP {status}")
+            raise LLMError("The helper download did not finish. You can try again.")
         if have and status != 206:
             have = 0
         mode = "ab" if have else "wb"
@@ -486,7 +486,7 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
             diaglog.log("ERROR", "model_download_checksum_mismatch")
         except Exception:
             pass
-        raise LLMError(f"SHA-256 mismatch. The download was NOT used (kept as {bad.name}).")
+        raise LLMError("The helper file did not pass its safety check, so it was not used.")
     if size and part.stat().st_size != size:
         raise LLMError("Downloaded size does not match the pinned size.")
     part.replace(dest)
@@ -545,13 +545,26 @@ class LLMManager:
         sel = select_model.select(self.manifest, hw.get("best_gpu"), hw["ram"]["total_mb"], hw.get("free_disk_bytes"))
         out = {"hardware": {"gpus": hw["gpus"], "best_gpu": hw.get("best_gpu"), "ram": hw["ram"], "free_disk_gb": round((hw.get("free_disk_bytes") or 0) / 1e9, 1)},
                "selection": sel, "chosen": self.choice_id(), "all_models": [select_model._view(m) for m in self.manifest["models"]]}
+        try:
+            import diaglog
+            dbg = sel.get("debug") or {}
+            gpu = hw.get("best_gpu") or {}
+            diaglog.log("INFO", "model_plan",
+                        gpu=gpu.get("name"), vram_total_mb=gpu.get("vram_total_mb"), vram_free_mb=gpu.get("vram_free_mb"),
+                        ram_total_mb=(hw.get("ram") or {}).get("total_mb"), ram_available_mb=(hw.get("ram") or {}).get("available_mb"),
+                        free_disk_bytes=hw.get("free_disk_bytes"), pick_id=dbg.get("pick_id"), quant=dbg.get("quant"),
+                        mode=dbg.get("mode") or sel.get("mode"), extra_args=sel.get("llama_server_extra_args"),
+                        skipped_disk=dbg.get("skipped_disk"), technical_reason=dbg.get("technical_reason"),
+                        user_reason=sel.get("reason"), user_hint=sel.get("hint"))
+        except Exception:
+            pass
         self._plan_cache = (time.time(), out)
         return out
 
     def set_choice(self, model_id: str) -> dict:
         """Accept the recommendation or override with another manifest entry. Does NOT download anything."""
         if not any(m["id"] == model_id for m in self.manifest["models"]):
-            raise LLMError("Unknown model id.")
+            raise LLMError("That helper is not on the list.")
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._choice_path().write_text(json.dumps({"model_id": model_id}), encoding="utf-8")
         self.client = None

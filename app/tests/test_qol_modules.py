@@ -27,7 +27,10 @@ from single_instance import InstanceLock
     ("This doesn't look like a private home network.", "out_of_scope"),
     ("Refusing: that suggestion is not your confirmed home network.", "out_of_scope"),
     ("Please pause your VPN while checking your home network.", "vpn_active"),
-    ("Not enough free disk space: need about 20 GB", "disk_full"), ("SHA-256 mismatch. The download was NOT used", "model_hash"),
+    ("Not enough free disk space: need about 20 GB", "disk_full"),
+    ("Your computer needs a bit more free storage space to download the helper.", "disk_full"),
+    ("SHA-256 mismatch. The download was NOT used", "model_hash"),
+    ("The helper file did not pass its safety check, so it was not used.", "model_hash"),
     ("llama-server not found. Put it in the app folder", "llama_missing"), ("Administrator permission was not granted (UAC declined or failed).", "uac_declined"),
     ("The look around did not finish", "scan_failed"), ("something nobody expected", "unknown"),
 ])
@@ -53,7 +56,7 @@ def test_self_check_levels_and_first_fix():
     lv = {r["id"]: r["level"] for r in bad["rows"]}
     assert bad["overall"] == "bad" and lv["scanner"] == "ok" and lv["model"] == "bad" and lv["home"] == "bad" and lv["vpn"] == "bad" and lv["disk"] == "bad"
     assert "nmap" not in json.dumps(bad).lower() and "npcap" not in json.dumps(bad).lower()
-    assert next(r for r in bad["rows"] if r["id"] == "model")["next_step"].startswith("Use the Free up graphics memory")
+    assert next(r for r in bad["rows"] if r["id"] == "model")["next_step"].startswith("Close heavy apps or games")
 
 
 # ---------- settings ----------

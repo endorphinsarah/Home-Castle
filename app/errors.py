@@ -14,9 +14,9 @@ class PolicyError(Exception):
 
 
 CATALOG: dict[str, dict] = {
-    "model_oom": {"title": "The AI helper ran out of memory",
-                  "message": "The AI helper is too big for the free memory on this PC right now (often because a game or browser is using the graphics card).",
-                  "next_step": "Use the Free up graphics memory card to close heavy apps, or pick a smaller helper, then press Restart."},
+    "model_oom": {"title": "The helper needs a bit more free memory",
+                  "message": "The helper is too big for the free memory on this PC right now. A game or browser is often using some of it.",
+                  "next_step": "Close heavy apps or games, or pick a smaller helper, then press Restart."},
     "port_busy": {"title": "The AI helper could not start",
                   "message": "Something else on this PC is already using the spot the AI helper wanted.",
                   "next_step": "Press Restart. If it keeps happening, close other copies of this app and try again."},
@@ -35,12 +35,12 @@ CATALOG: dict[str, dict] = {
     "model_missing": {"title": "The AI helper is not downloaded yet",
                       "message": "The AI helper file has not been downloaded.",
                       "next_step": "Use the Helper setup card, then approve the download."},
-    "model_hash": {"title": "The AI helper file failed its safety check",
-                   "message": "The file's fingerprint did not match, so the app refuses to use it.",
+    "model_hash": {"title": "The helper file failed its safety check",
+                   "message": "The helper file did not look right, so the app will not use it.",
                    "next_step": "Delete the file in the helpers folder and approve the download again."},
-    "disk_full": {"title": "Not enough free disk space",
-                  "message": "There is not enough room to download the AI helper.",
-                  "next_step": "Free up some disk space (or pick a smaller helper), then approve the download again."},
+    "disk_full": {"title": "A bit more storage space is needed",
+                  "message": "Your computer needs a bit more free storage space to download the helper.",
+                  "next_step": "Free up some storage space, or pick a smaller helper, then approve the download again."},
     "llama_missing": {"title": "The AI helper program is missing",
                       "message": "The app could not find the helper program next to it.",
                       "next_step": "Press Practice offline (no download) on the Helper setup card, or install the helper program and open the app again."},
@@ -70,8 +70,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), c) for p, c in [
     (r"saved home network|different network|not your home network|stays locked to your home network", "wrong_network"),
     (r"vpn", "vpn_active"),
     (r"doesn't look like a private home network|private rfc1918|not inside private|public addresses|is outside|not your confirmed home network|pick one of the home connections", "out_of_scope"),
-    (r"not enough free disk", "disk_full"),
-    (r"sha-256|checksum|fingerprint", "model_hash"),
+    (r"not enough free disk|free storage space", "disk_full"),
+    (r"sha-256|checksum|fingerprint|safety check", "model_hash"),
     (r"llama-server not found", "llama_missing"),
     (r"webview2", "no_webview2"),
     (r"administrator permission was not granted", "uac_declined"),
@@ -127,7 +127,7 @@ def self_check(f: dict) -> dict:
     add("home", "bad" if h == "mismatch" else ("ok" if h in ("match", "unsaved", None) else "warn"), "Same network as your saved home", "Matches (or not saved yet).", "wrong_network")
     add("vpn", "bad" if f.get("vpn") else "ok", "No VPN in the way", "No VPN detected.", "vpn_active", ", ".join(f.get("vpn") or []))
     free = f.get("disk_free_gb")
-    add("disk", "ok" if free is None or free >= 2 else "bad", "Free disk space", "Enough space.", "disk_full", f"{free} GB free" if free is not None else "")
+    add("disk", "ok" if free is None or free >= 2 else "bad", "Free storage space", "Enough space.", "disk_full", f"{free} GB free" if free is not None else "")
     add("data", "ok" if f.get("data_writable", True) else "bad", "Can save results", "Results can be saved on this PC.", "unknown")
     add("local_only", "ok" if f.get("loopback_only", True) else "bad", "App only talks to this PC", "This app only talks to this computer.", "unknown")
     if f.get("webview2") is True:
