@@ -54,7 +54,7 @@ def test_error_report_header_uses_real_app_version_not_poc():
     f = er.friendly("The look around did not finish")
     assert f["details"].startswith("Home Castle " + main.APP_VERSION)
     assert "Home Castle poc" not in f["details"]
-    assert main.APP_VERSION == "0.1.8"
+    assert main.APP_VERSION == "0.1.9"
     assert "poc" not in f["details"].splitlines()[0].lower()
 
 
