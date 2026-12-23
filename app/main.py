@@ -32,7 +32,7 @@ APP_MUTEX_NAME = "HomeCastleAppMutex"
 _APP_MUTEX = None
 # Permanent releases are X.Y.Z with a single-digit patch (0..9) and no -alpha suffix.
 # Each new release increments the patch by 1; after 0.1.9 the next version is 0.2.0.
-APP_VERSION = "0.1.7"
+APP_VERSION = "0.1.8"
 errmod.set_app_version(APP_VERSION)
 UI_ASSETS = ("index.html", "app.js", "boot.js", "style.css")
 
@@ -317,7 +317,10 @@ def main(argv=None) -> int:
         return 1
 
     lock = InstanceLock(dd / "app.lock")
-    if not args.allow_multiple and not lock.acquire():
+    skip_lock = bool(args.allow_multiple) and not FROZEN
+    if args.allow_multiple and FROZEN:
+        diaglog.log("WARN", "allow_multiple_ignored_in_frozen_build")
+    if not skip_lock and not lock.acquire():
         holder = lock.holder_pid()
         alive = lock.holder_alive()
         diaglog.log("WARN", "single_instance_conflict", holder_pid=holder, holder_alive=alive,

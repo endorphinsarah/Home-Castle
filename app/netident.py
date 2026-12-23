@@ -47,15 +47,23 @@ def vpn_names(adapter_lines: list[str]) -> list[str]:
     return [a.strip() for a in adapter_lines if a and VPN_WORDS.search(a)]
 
 
-def vpn_active(run=winproc.run) -> list[str]:
+def vpn_active(run=winproc.run) -> list[str] | None:
+    """VPN adapter names, [] if none, or None if the check itself failed (unknown)."""
     if not IS_WIN:
         return []
     try:
         ps = "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.InterfaceDescription }"
-        out = run(winproc.powershell_argv(ps), capture_output=True, text=True, timeout=15, shell=False).stdout
-        return vpn_names(out.splitlines())
-    except Exception:
-        return []
+        cp = run(winproc.powershell_argv(ps), capture_output=True, text=True, timeout=15, shell=False)
+        if getattr(cp, "returncode", 0):
+            raise RuntimeError(f"VPN check exited with code {cp.returncode}")
+        return vpn_names((cp.stdout or "").splitlines())
+    except Exception as e:
+        try:
+            import diaglog
+            diaglog.exception("vpn_check_failed", e)
+        except Exception:
+            pass
+        return None
 
 
 def gateway_mac(gateway_ip: str | None, arp_text: str) -> str | None:
@@ -87,7 +95,7 @@ def plain_connection_label(cand: dict, ssid: str | None = None) -> str:
 def identity(cand: dict, ssid: str | None, arp_text: str) -> dict:
     wifi = is_wifi_alias(cand.get("alias"))
     return {"ssid": ssid if wifi else None, "gateway_ip": cand.get("gateway"), "gateway_mac": gateway_mac(cand.get("gateway"), arp_text), "cidr": cand["cidr"],
-            "adapter": cand.get("alias")}
+            "adapter": cand.get("alias"), "wifi": wifi}
 
 
 class HomeNetwork:
@@ -114,20 +122,35 @@ class HomeNetwork:
         if saved is None:
             return {"status": "unsaved", "reasons": [], "saved": None, "current": cur}
         why = []
+        unknown = []
         if saved["cidr"] != cur["cidr"]:
             why.append("this connection uses a different home address range than the one you saved")
-        if saved.get("gateway_mac") and cur.get("gateway_mac") and saved["gateway_mac"] != cur["gateway_mac"]:
-            why.append("the router looks different from the one you saved")
-        if saved.get("ssid") and cur.get("ssid") and saved["ssid"] != cur["ssid"]:
-            why.append(f"you are on the Wi-Fi '{cur['ssid']}' instead of '{saved['ssid']}'")
+        if saved.get("gateway_ip") and cur.get("gateway_ip") and saved["gateway_ip"] != cur["gateway_ip"]:
+            why.append("the router address looks different from the one you saved")
+        if saved.get("gateway_mac"):
+            if not cur.get("gateway_mac"):
+                unknown.append("the router could not be checked right now")
+            elif saved["gateway_mac"] != cur["gateway_mac"]:
+                why.append("the router looks different from the one you saved")
+        if saved.get("ssid"):
+            if cur.get("wifi") and not cur.get("ssid"):
+                unknown.append("the Wi-Fi name could not be checked right now")
+            elif cur.get("ssid") and saved["ssid"] != cur["ssid"]:
+                why.append(f"you are on the Wi-Fi '{cur['ssid']}' instead of '{saved['ssid']}'")
         if why:
             return {"status": "mismatch", "reasons": why, "saved": saved, "current": cur}
+        if unknown:
+            return {"status": "unknown", "reasons": unknown, "saved": saved, "current": cur}
         return {"status": "match", "reasons": [], "saved": saved, "current": cur}
 
 
 def explain_mismatch(res: dict) -> str:
     saved = res["saved"] or {}
     label = f"Wi-Fi '{saved['ssid']}'" if saved.get("ssid") else "your saved home network"
+    if res.get("status") == "unknown":
+        return ("Home Castle could not confirm this is " + label + ": " + "; ".join(res.get("reasons") or []) + ". "
+                "It stays locked to your home network, so it will not look around until the check succeeds. "
+                "Reconnect to your home Wi-Fi or cable, then open the app again.")
     return ("This does not look like " + label + ": " + "; ".join(res["reasons"]) + ". "
             "Home Castle stays locked to your home network, so it will not look around until you are back on it. "
             "If you moved or changed routers, press 'This is my home network now'.")

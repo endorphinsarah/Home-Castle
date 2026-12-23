@@ -54,7 +54,7 @@ def test_error_report_header_uses_real_app_version_not_poc():
     f = er.friendly("The look around did not finish")
     assert f["details"].startswith("Home Castle " + main.APP_VERSION)
     assert "Home Castle poc" not in f["details"]
-    assert main.APP_VERSION == "0.1.7"
+    assert main.APP_VERSION == "0.1.8"
     assert "poc" not in f["details"].splitlines()[0].lower()
 
 
@@ -215,7 +215,8 @@ def test_home_network_save_match_mismatch(tmp_path):
     assert hn.check(ident)["status"] == "unsaved"
     hn.save(ident)
     assert hn.check(ident)["status"] == "match"
-    assert hn.check(ni.identity(cand, None, arp))["status"] == "match"                                       # same LAN over cable: fine
+    unread = hn.check(ni.identity(cand, None, arp))
+    assert unread["status"] == "unknown" and unread["reasons"]
     r = hn.check(ni.identity({**cand, "cidr": "10.0.0.0/24"}, "HomeWifi", arp))
     assert r["status"] == "mismatch" and "different home address range" in " ".join(r["reasons"])
     r = hn.check(ni.identity(cand, "CoffeeShop", arp))

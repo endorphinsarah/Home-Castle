@@ -28,10 +28,18 @@ BANNED = (
     "system ram",
     "iq4_nl",
     "iq4_",
+    "iq3_",
     "q4_",
     "q5_",
     "q6_",
     "q8_",
+    "q4",
+    "q5",
+    "q6",
+    "q8",
+    "k_m",
+    "k_xl",
+    "ud-",
     "or override",
     "offload",
     "quant",
@@ -107,7 +115,8 @@ def test_ui_files_have_no_banned_technical_tokens():
     hits = _banned_hits(blob)
     assert hits == [], f"user-facing UI still contains {hits}"
     assert "Technical details" in _read(UI / "app.js")
-    assert "GB download" in _read(UI / "app.js")
+    assert "Download the AI helper" in _read(UI / "app.js")
+    assert "We picked the best AI helper for this computer" in _read(UI / "app.js")
     assert "Graphics card:" in _js_user_strings(_read(UI / "app.js"))
 
 
@@ -145,10 +154,13 @@ def test_backend_user_facing_copy_has_no_banned_tokens(make):
         sm.select(manifest, {"index": 0, "name": "Test GPU", "vram_total_mb": 6144, "vram_free_mb": 5500}, 8192, 500 * 10**9),
         sm.select(manifest, {"index": 0, "name": "Test GPU", "vram_total_mb": 8192, "vram_free_mb": 7311}, 32768, 5 * 10**9),
         sm.select(manifest, {"index": 0, "name": "Test GPU", "vram_total_mb": 8192, "vram_free_mb": 7311}, 16384, 500 * 10**9,
-                  override_id="qwen4-cyber-q6-k"),
+                  override_id="helper-high"),
     ]
     for sel in samples:
         user_bits.append(_user_selection_copy(sel))
+        plain = sel.get("plain") or {}
+        user_bits.append(" ".join(str(plain.get(k) or "") for k in ("headline", "speed", "hint", "size", "time", "button")))
+        user_bits.append(" ".join(plain.get("warnings") or []))
         for m in manifest["models"]:
             view = sm._view(m)
             user_bits.append(view["label"] + " " + view["download_label"])
@@ -176,6 +188,7 @@ def test_backend_user_facing_copy_has_no_banned_tokens(make):
     assert slow["reason"] == sm.PLAIN_SLOWER
     assert slow["hint"] == sm.PLAIN_SLOWER_HINT
     assert slow["download_label"].endswith("GB download")
+    assert (slow.get("plain") or {}).get("headline") == "We picked the best AI helper for this computer."
 
 
 def test_one_click_confirm_pins_and_blocks_a_different_network(make):

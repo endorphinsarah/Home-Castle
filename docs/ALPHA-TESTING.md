@@ -8,7 +8,7 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## Your try-out, in order
 
-1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.7/HomeCastle-Setup-0.1.7.exe)
+1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.8/HomeCastle-Setup-0.1.8.exe)
 2. 🖱️ Double-click Home Castle
 3. 📖 Read the welcome card and click **Got it**
 4. 💻 Glance at the helper setup card
@@ -27,11 +27,11 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## 1. Download and install Home Castle
 
-1. Download [HomeCastle-Setup-0.1.7.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.7/HomeCastle-Setup-0.1.7.exe).
+1. Download [HomeCastle-Setup-0.1.8.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.8/HomeCastle-Setup-0.1.8.exe).
 2. Double-click the file to install Home Castle. Setup installs with no extra wizard clicks and then opens Home Castle.
 3. If Windows shows a blue warning, click **More info**, then **Run anyway**. This early test build is not signed yet.
 
-If you would rather not install, download the portable zip [HomeCastle-0.1.7-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.7/HomeCastle-0.1.7-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
+If you would rather not install, download the portable zip [HomeCastle-0.1.8-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.8/HomeCastle-0.1.8-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
 
 You can also open the [releases page](https://github.com/endorphinsarah/Home-Castle/releases) and pick the same files there.
 
@@ -54,8 +54,9 @@ If no window appears:
 
 On the **AI helper setup** card, before you click anything else, look for:
 
-- A short sentence about whether this computer can run the helper, and whether it will be a little slower.
-- The download size in plain GB, such as **17.6 GB download**.
+- The sentence **We picked the best AI helper for this computer.**
+- A plain download size, such as **about 18 GB**, and a rough wait such as **About 60 minutes on a typical home connection.**
+- One main button: **Download the AI helper**.
 - No graphics-card numbers, memory jargon, or model code names on the main card. Those stay under **Technical details**, which starts closed.
 - Nothing downloads just because this card is showing.
 
@@ -73,8 +74,8 @@ A real helper is optional, and it is a large download. Home Castle does not incl
 If you already have that program and you want to try a real helper after practice mode works:
 
 1. Close Home Castle and open it again.
-2. Click **Accept and continue** on the recommendation. That only saves the choice.
-3. An Approve card appears with the download size. Press **Decline** if you do not want a large download today. Press **Approve** only if you have the time and the storage space.
+2. Click **Download the AI helper** on the recommendation. That click is the approval for the download.
+3. A Cancel download button stays visible while it downloads. Press it if you do not want a large download today.
 4. On some computers the helper will say it may run a little slower. Write down the exact sentence. You can come back to practice mode without deleting anything.
 
 ## 5. Confirm your home network

@@ -48,6 +48,12 @@ from errors import PolicyError
 from scope import ScopeError, parse_locked_network, require_targets
 
 PROBE_CACHE_TTL_S = 60.0
+VPN_UNKNOWN_MSG = "Home Castle could not tell whether a VPN is on. Please try again in a moment."
+
+
+def json_flag(value) -> bool:
+    """JSON true only. The string 'false' must not become True."""
+    return value is True
 
 
 class Cancelled(Exception):
@@ -148,7 +154,7 @@ def check_scan_plan(plan: dict, net, action: str, discovered: list[str] | None =
 
 def _taskkill_tree(pid: int, force: bool) -> None:
     """End a Windows process and its children. /T is the process-tree equivalent of a POSIX process group."""
-    cmd = ["taskkill", "/PID", str(int(pid)), "/T"]
+    cmd = [winproc.taskkill_exe() if sys.platform == "win32" else "taskkill", "/PID", str(int(pid)), "/T"]
     if force:
         cmd.append("/F")
     winproc.run(cmd, capture_output=True, timeout=20, shell=False)
@@ -255,6 +261,8 @@ def _run_elevated_windows(argv: list[str], timeout: int) -> int:
     kernel32.TerminateProcess.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.GetProcessId.argtypes = [wintypes.HANDLE]
+    kernel32.GetProcessId.restype = wintypes.DWORD
     sei = SEI()
     sei.cbSize = ctypes.sizeof(SEI)
     sei.fMask = 0x40  # SEE_MASK_NOCLOSEPROCESS
@@ -272,10 +280,17 @@ def _run_elevated_windows(argv: list[str], timeout: int) -> int:
     wait_ms = min(max(int(timeout), 1) * 1000, 0xFFFFFFFE)
     waited = kernel32.WaitForSingleObject(sei.hProcess, wait_ms)
     if waited == WAIT_TIMEOUT:
+        pid = int(kernel32.GetProcessId(sei.hProcess) or 0)
+        if pid:
+            try:
+                _taskkill_tree(pid, force=True)
+            except Exception as e:
+                diaglog.exception("elevated_timeout_tree_kill_failed", e, pid=pid)
         kernel32.TerminateProcess(sei.hProcess, 1)
         kernel32.WaitForSingleObject(sei.hProcess, 5000)
         kernel32.CloseHandle(sei.hProcess)
-        raise PolicyError("The elevated scan timed out and was stopped. Nothing on your devices was changed.")
+        diaglog.log("ERROR", "elevated_scan_timeout", pid=pid or None)
+        raise PolicyError("The administrator look-around took too long and was stopped, including any helper programs it started. Nothing on your devices was changed.")
     code = wintypes.DWORD()
     if not kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code)):
         kernel32.CloseHandle(sei.hProcess)
@@ -403,8 +418,15 @@ class Backend:
     def _ssid(self):
         return self._cached("ssid", self._ssid_fn)
 
-    def _vpn(self) -> list[str]:
+    def _vpn(self, fresh: bool = False):
+        if fresh:
+            with self._net_cache_lock:
+                self._net_cache.pop("vpn", None)
         return self._cached("vpn", self._vpn_fn)
+
+    def _vpn_names(self) -> list[str]:
+        vpn = self._vpn()
+        return list(vpn) if vpn else []
 
     def _cand_for_status(self):
         if self.locked_net is not None:
@@ -422,8 +444,12 @@ class Backend:
         if cand is None:
             return {"status": "no_network", "reasons": [], "saved": self.homenet.load(), "current": None, "plain": errmod.CATALOG["no_network"]["message"]}
         res = self.homenet.check(netident.identity(cand, self._ssid(), self._arp()))
-        res["plain"] = netident.explain_mismatch(res) if res["status"] == "mismatch" else (
-            "This is your saved home network." if res["status"] == "match" else "The first home network you confirm is saved. After that, Home Castle stays locked to it.")
+        if res["status"] in ("mismatch", "unknown"):
+            res["plain"] = netident.explain_mismatch(res)
+        elif res["status"] == "match":
+            res["plain"] = "This is your saved home network."
+        else:
+            res["plain"] = "The first home network you confirm is saved. After that, Home Castle stays locked to it."
         return res
 
     def _is_private_candidate(self, cand: dict) -> bool:
@@ -440,24 +466,40 @@ class Backend:
         ssid = self._ssid()
         return [{"index": c["index"], "label": netident.plain_connection_label(c, ssid)} for c in self.private_candidates()]
 
-    def _assert_no_vpn(self) -> None:
-        vpn = self._vpn()
+    def _assert_no_vpn(self, fresh: bool = False) -> None:
+        vpn = self._vpn(fresh=fresh)
+        if vpn is None:
+            diaglog.log("ERROR", "vpn_check_unknown")
+            raise PolicyError(VPN_UNKNOWN_MSG)
         if vpn:
             diaglog.log("WARN", "vpn_detected", adapters=",".join(vpn))
             raise PolicyError("Please pause your VPN while checking your home network.")
 
     def _assert_same_network(self) -> None:
         """Before every scan: the PC must still be on the network that was confirmed (Wi-Fi changed? VPN-only? moved?)."""
-        self._assert_no_vpn()
+        self._assert_no_vpn(fresh=True)
         li = self._locked_ident
         if li is None:
             return
         fresh = self.candidates if not self._detect_live else netinfo.detect_subnets()
-        if not any(c["cidr"] == str(self.locked_net) for c in fresh):
+        cand = next((c for c in fresh if c["cidr"] == str(self.locked_net)), None)
+        if cand is None:
             raise PolicyError("Home Castle stays locked to your home network. This PC is on a different network now, so I will not look around. Reconnect to your home network and open the app again.")
-        now = self._ssid_fn()
+        ident = netident.identity(cand, self._ssid_fn(), self._arp() if self._arp_text is not None else netinfo.read_arp_text())
+        if self._detect_live:
+            ident = netident.identity(cand, self._ssid_fn(), netinfo.read_arp_text())
+        res = self.homenet.check(ident)
+        if res["status"] in ("mismatch", "unknown"):
+            diaglog.log("WARN", "home_network_recheck_failed", status=res["status"], reasons="; ".join(res.get("reasons") or []))
+            raise PolicyError(netident.explain_mismatch(res) if res["status"] == "unknown" else
+                              "Home Castle stays locked to your home network. This PC is on a different network now, so I will not look around. Reconnect to your home network and open the app again.")
+        now = ident.get("ssid")
         if li.get("ssid") and now and now != li["ssid"]:
             raise PolicyError(f"Home Castle stays locked to your home network. You are now on '{now}' instead of '{li['ssid']}', so I will not look around. Reconnect and open the app again.")
+        if li.get("gateway_mac") and ident.get("gateway_mac") and li["gateway_mac"] != ident["gateway_mac"]:
+            raise PolicyError("Home Castle stays locked to your home network. The router looks different from the one you saved, so I will not look around. Reconnect and open the app again.")
+        if li.get("gateway_ip") and ident.get("gateway_ip") and li["gateway_ip"] != ident["gateway_ip"]:
+            raise PolicyError("Home Castle stays locked to your home network. The router looks different from the one you saved, so I will not look around. Reconnect and open the app again.")
 
     def _expire(self) -> None:
         """Open approval cards stay until Approve or Decline. Home network, VPN, and allowlist are re-checked at click time."""
@@ -507,7 +549,7 @@ class Backend:
         with self.lock:
             if self.locked_net is not None:
                 raise PolicyError("Your home network is already confirmed for this visit. Open the app again to change it.")
-            self._assert_no_vpn()
+            self._assert_no_vpn(fresh=True)
             cand = self._pick_home_candidate(index)
             try:
                 net = parse_locked_network(cand["cidr"], self.cfg["scan"]["min_prefix_length"], self.cfg["scan"]["max_prefix_length"])
@@ -517,11 +559,11 @@ class Backend:
             ident = netident.identity(cand, self._ssid_fn(), self._arp())
             res = self.homenet.check(ident)
             saved_now = False
-            if res["status"] == "mismatch":
-                if not replace_home:
+            if res["status"] in ("mismatch", "unknown"):
+                if not replace_home or res["status"] == "unknown":
                     msg = netident.explain_mismatch(res)
                     self._ledger("home_network_refused", reason=msg)
-                    diaglog.log("WARN", "home_network_mismatch", cidr=ident.get("cidr"))
+                    diaglog.log("WARN", "home_network_mismatch", cidr=ident.get("cidr"), status=res["status"])
                     raise PolicyError(msg)
                 self.homenet.save(ident)
                 saved_now = True
@@ -693,14 +735,27 @@ class Backend:
         return fn() if fn else {"available": False}
 
     def accept_model(self, model_id: str) -> dict:
-        """User accepted the recommendation or picked another model. Records the choice, then (if the file is
-        missing) creates the usual gated download proposal: nothing is downloaded until Approve is clicked."""
+        """The Download button is the human approval for the helper download.
+
+        Records the choice, writes the same allowlist/audit trail as Approve, and starts the download.
+        Scans and every network or system change still wait for a separate Approve card.
+        """
         with self.lock:
+            if not model_id:
+                plan = self.setup_plan()
+                model_id = ((plan.get("plain") or {}).get("model_id")
+                            or ((plan.get("selection") or {}).get("pick") or {}).get("id")
+                            or plan.get("reuse_id") or "")
             self.llm_mgr.set_choice(model_id)
             self._ledger("model_choice", model_id=model_id)
             info = self.llm_mgr.download_info()
-            prop = self._make_proposal("download_model", {}, "user_setup").view(self.clock()) if info else None
-            return {"proposal": prop, "llm": {"state": self.llm_mgr.state, "message": self.llm_mgr.message}}
+            if info is None:
+                diaglog.log("INFO", "model_reuse_no_download", model_id=model_id, state=self.llm_mgr.state)
+                return {"proposal": None, "started": False, "llm": {"state": self.llm_mgr.state, "message": self.llm_mgr.message}}
+            prop = self._make_proposal("download_model", {}, "user_setup")
+            approved = self.approve(prop.id)
+            return {"proposal": None, "started": True, "approved": approved,
+                    "llm": {"state": self.llm_mgr.state, "message": self.llm_mgr.message}}
 
     def propose_next(self) -> dict | None:
         """Rules-based suggestion (no model). Also the fallback if the model is down.
@@ -712,8 +767,6 @@ class Backend:
             existing = self._pending_proposal()
             if existing:
                 return existing.view(self.clock())
-            if self.llm_mgr.download_info() and self.llm_mgr.state == "model_missing":
-                return self._make_proposal("download_model", {}, "rules").view(self.clock())
             for n in self.allowed_now(for_model=True):
                 return self._make_proposal(n, {}, "rules").view(self.clock())
             return None
@@ -738,6 +791,7 @@ class Backend:
                     raise PolicyError("Confirm your home network first.")
                 if p.action in self.done or any(r not in self.done for r in spec.requires):
                     raise PolicyError("Out of order.")
+                self._assert_no_vpn(fresh=True)
                 self._assert_same_network()
                 check_scan_plan(p.plan, self.locked_net, p.action, self.discovered)
             elif p.action in ("schedule_reminder", "remove_reminder"):
@@ -750,7 +804,7 @@ class Backend:
             self._ledger("proposal_approved", id=pid, action=p.action, elevated=bool(elevated), command=p.display)
             if spec.kind == "setup":
                 if p.action == "download_model":
-                    self._start_job("Downloading the AI helper", lambda: self._do_download(p))
+                    self._start_job("Downloading the AI helper", lambda: self._do_download(p), cancellable=True)
                 else:
                     self._start_job(spec.title, lambda: self._do_reminder(p))
             else:
@@ -802,13 +856,14 @@ class Backend:
         threading.Thread(target=runner, daemon=True).start()
 
     def cancel(self) -> dict:
-        """Stop a running built-in scan. The look is read-only and ends as soon as the current check finishes."""
+        """Stop a running look-around or helper download."""
         with self.lock:
             j = self.job
             if j.get("status") != "running" or not j.get("cancellable"):
-                raise PolicyError("There is no scan to cancel right now.")
+                raise PolicyError("There is nothing to cancel right now.")
             self._cancel.set()
-        diaglog.log("INFO", "cancel_requested", result="builtin-scan")
+            download = "download" in str(j.get("label") or "").lower()
+        diaglog.log("INFO", "cancel_requested", result="download" if download else "builtin-scan")
         return {"cancelled": True}
 
     def _progress(self, phase, done, total):
@@ -816,7 +871,21 @@ class Backend:
             self.job["progress"] = {"phase": phase, "done": done, "total": total}
 
     def _do_download(self, p: Proposal) -> None:
-        self.llm_mgr.download(self._progress)
+        try:
+            self.llm_mgr.download(self._progress, cancel=self._cancel)
+        except llmmod.DownloadCancelled:
+            p.status = "cancelled"
+            self._ledger("download_cancelled", action=p.action)
+            diaglog.log("INFO", "model_download_cancelled", action=p.action)
+            raise Cancelled()
+        except Exception as e:
+            diaglog.exception("model_download_failed", e)
+            raise
+        if self._cancel.is_set():
+            p.status = "cancelled"
+            self._ledger("download_cancelled", action=p.action)
+            diaglog.log("INFO", "model_download_cancelled", action=p.action)
+            raise Cancelled()
         p.status = "done"
         self.llm_mgr.start()
         self._ledger("model_ready")
@@ -1195,7 +1264,7 @@ class Backend:
         st = self.llm_mgr.state
         msg = self.llm_mgr.message or ""
         if st == "needs_setup":
-            return "Choose a helper on the setup card, or use Practice offline."
+            return "Download the AI helper on the setup card, or use Practice offline."
         if st == "model_missing":
             return "The helper file is not downloaded yet."
         if st == "starting":
@@ -1216,7 +1285,7 @@ class Backend:
         msg = self.llm_mgr.message or ""
         if st == "ready" and "FAILED" in msg:
             dot = "amber"
-        label = {"ready": "Helper ready", "starting": "Helper starting", "unloaded": "Helper asleep (wakes when you chat)", "needs_setup": "Choose a helper",
+        label = {"ready": "Helper ready", "starting": "Helper starting", "unloaded": "Helper asleep (wakes when you chat)", "needs_setup": "Download the helper",
                  "model_missing": "Helper not downloaded", "error": "Helper problem"}.get(st, "Helper status unknown")
         net = self._cached("netblock", lambda: self.home_status())
         cand = self._cand_for_status()
@@ -1230,7 +1299,8 @@ class Backend:
                "tools": {"scanner": "builtin", "mode": "Built-in home network finder"},
                "network": {"ssid": (net.get("current") or {}).get("ssid"), "cidr": (cand or {}).get("cidr"), "adapter": (cand or {}).get("alias"),
                            "label": plain_label, "connections": connections, "private": bool(connections),
-                           "home": {"status": net["status"], "reasons": net.get("reasons", []), "plain": net.get("plain")}, "vpn": self._vpn()},
+                           "home": {"status": net["status"], "reasons": net.get("reasons", []), "plain": net.get("plain")},
+                           "vpn": self._vpn_names(), "vpn_unknown": self._vpn() is None},
                "offline": {"offline": not downloading, "label": "Offline: nothing leaves this PC" if not downloading else "Online: downloading the AI helper (the only time the internet is used)"}}
         if st == "error":
             out["model"]["friendly"] = errmod.friendly(msg)
@@ -1393,7 +1463,7 @@ class Backend:
                 "history": self.history[-30:], "last_zip": self.last_zip,
                 "llm": {"state": self.llm_mgr.state, "message": self._plain_llm_message(),
                         "needs_choice": self.llm_mgr.state in ("needs_setup", "model_missing"),
-                        "label": {"ready": "Ready", "starting": "Starting", "unloaded": "Asleep", "needs_setup": "Choose a helper",
+                        "label": {"ready": "Ready", "starting": "Starting", "unloaded": "Asleep", "needs_setup": "Download the helper",
                                   "model_missing": "Not downloaded yet", "error": "Needs attention"}.get(self.llm_mgr.state, "Unknown")},
                 "status": self.status(), "settings": self.settings.view(), "chips": self._chips(), "starter_chips": chipsmod.STARTER, "device_types": [{"id": t, "label": devmod.TYPE_LABELS[t], "icon": devmod.ICONS[t]} for t in devmod.TYPES]}
 
@@ -1541,13 +1611,13 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
                 try:
                     if path in ("/api/home/confirm", "/api/subnet"):
                         idx = body.get("index", None)
-                        return self._json(200, b.confirm_home(None if idx is None else int(idx), bool(body.get("replace_home", False))))
+                        return self._json(200, b.confirm_home(None if idx is None else int(idx), json_flag(body.get("replace_home", False))))
                     if path == "/api/chat":
                         return self._json(200, b.chat(str(body.get("message", ""))))
                     if path == "/api/next":
                         return self._json(200, {"proposal": b.propose_next()})
                     if path == "/api/approve":
-                        return self._json(200, b.approve(str(body.get("id", "")), bool(body.get("elevated", False))))
+                        return self._json(200, b.approve(str(body.get("id", "")), json_flag(body.get("elevated", False))))
                     if path == "/api/decline":
                         b.decline(str(body.get("id", "")))
                         return self._json(200, {"ok": True})

@@ -21,14 +21,21 @@ GiB, MiB = 2**30, 2**20
 RAM_RESERVE = 6 * GiB
 DISK_HEADROOM = 2 * GiB
 
+PLAIN_PICKED = "We picked the best AI helper for this computer."
 PLAIN_FAST = "Your computer is ready to run your helper smoothly."
 PLAIN_SLOWER = "Your computer can run your helper, though it will run a little slower than usual right now."
 PLAIN_SLOWER_HINT = "Closing heavy apps or games can speed it up."
 PLAIN_CPU = "Your computer can run your helper, though replies will be slower."
+PLAIN_WEAK = "This computer is a bit light for the AI helper, so replies will be slower. We still picked the best option that can run here."
 PLAIN_DISK = "Your computer needs a bit more free storage space to download the helper."
 PLAIN_MEMORY = "This computer needs a bit more free memory to run a helper. You can still use Practice offline."
-PLAIN_TOO_BIG = "This helper is too large for this computer. Pick a smaller one, or use Practice offline."
+PLAIN_TOO_BIG = "This helper is too large for this computer. Use Practice offline, or open Technical details to pick a smaller one."
 PLAIN_CHOSE = "You chose this helper."
+PLAIN_REUSE = "The AI helper is already on this computer, so nothing needs to be downloaded."
+PLAIN_BUTTON = "Download the AI helper"
+PLAIN_REUSE_BUTTON = "Use the AI helper already on this computer"
+# Conservative home-connection guess used only for a rough wait time.
+DOWNLOAD_BYTES_PER_SEC = 5_000_000
 
 
 def load_manifest(path: Path) -> dict:
@@ -49,6 +56,8 @@ def _plain_for(mode: str | None) -> tuple[str, str]:
         return PLAIN_SLOWER, PLAIN_SLOWER_HINT
     if mode == "cpu_only":
         return PLAIN_CPU, ""
+    if mode == "too_weak":
+        return PLAIN_WEAK, ""
     if mode == "too_big":
         return PLAIN_TOO_BIG, ""
     return PLAIN_MEMORY, ""
@@ -59,16 +68,64 @@ def _speed_for(mode: str | None) -> str:
         return "fast"
     if mode == "partial_offload":
         return "slower"
-    if mode == "cpu_only":
+    if mode in ("cpu_only", "too_weak"):
         return "slow"
     return "blocked"
+
+
+def about_size(size_bytes: int | None) -> str:
+    gb = (size_bytes or 0) / 1e9
+    if gb >= 10:
+        return f"about {gb:.0f} GB"
+    return f"about {gb:.1f} GB"
+
+
+def download_time_plain(size_bytes: int | None) -> str:
+    seconds = max(60, int((size_bytes or 0) / DOWNLOAD_BYTES_PER_SEC))
+    minutes = max(1, int(round(seconds / 60.0)))
+    if minutes < 10:
+        return f"About {minutes} minutes on a typical home connection."
+    rounded = max(10, int(round(minutes / 5.0) * 5))
+    if rounded >= 90:
+        hours = rounded / 60.0
+        if abs(hours - round(hours)) < 0.2:
+            n = int(round(hours))
+            return f"About {n} hour{'s' if n != 1 else ''} on a typical home connection."
+        return f"About {hours:.1f} hours on a typical home connection."
+    return f"About {rounded} minutes on a typical home connection."
+
+
+def plain_setup(sel: dict, reuse: bool = False) -> dict:
+    """Default download-card copy. Never includes quant names or hardware jargon."""
+    pick = sel.get("pick") or {}
+    size_bytes = pick.get("size_bytes")
+    speed_line = sel.get("reason") or PLAIN_PICKED
+    if sel.get("mode") == "full_gpu":
+        speed_line = PLAIN_PICKED
+    elif sel.get("mode") in ("partial_offload", "cpu_only"):
+        speed_line = PLAIN_PICKED + " " + (sel.get("reason") or "")
+    elif sel.get("mode") == "too_weak":
+        speed_line = PLAIN_WEAK
+    hint = sel.get("hint") or ""
+    warnings = list(sel.get("warnings") or [])
+    return {
+        "headline": PLAIN_REUSE if reuse else PLAIN_PICKED,
+        "speed": speed_line if not reuse else PLAIN_REUSE,
+        "hint": "" if reuse else hint,
+        "size": about_size(size_bytes) if size_bytes else "",
+        "time": "" if reuse or not size_bytes else download_time_plain(size_bytes),
+        "button": PLAIN_REUSE_BUTTON if reuse else PLAIN_BUTTON,
+        "warnings": warnings,
+        "reuse": bool(reuse),
+        "model_id": pick.get("id"),
+    }
 
 
 def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free_disk_bytes: int | None,
            family: str | None = None, override_id: str | None = None) -> dict:
     overhead = int(manifest.get("default_overhead_bytes", 1.5 * GiB))
-    models = [m for m in manifest["models"] if not family or m["family"] == family]
-    by_id = {m["id"]: m for m in manifest["models"]}
+    models = [m for m in manifest["models"] if (not family or m["family"] == family) and m.get("status") == "verified"]
+    by_id = {m["id"]: m for m in models}
     warnings: list[str] = []
     skipped_disk: list[str] = []
     vram = 0
@@ -134,10 +191,12 @@ def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free
             reason = PLAIN_TOO_BIG
         technical = (f"override id={m['id']} quant={m['quant']} mode={mode or 'too_big'} "
                      f"vram_budget={vram} ram_usable={ram_usable} disk={free_disk_bytes}")
-        return {"pick": view, "mode": mode or "too_big", "reason": reason, "hint": hint, "warnings": warnings,
+        result = {"pick": view, "mode": mode or "too_big", "reason": reason, "hint": hint, "warnings": warnings,
                 "download_label": view["download_label"], "speed": _speed_for(mode),
                 "alternatives": [_view(c[0]) for c in cands if c[0]["id"] != m["id"]][:5], "override": True,
                 "debug": debug_block(view, mode or "too_big", technical)}
+        result["plain"] = plain_setup(result)
+        return result
 
     full = [c for c in cands if c[1] == "full_gpu"]
     if full:
@@ -150,12 +209,30 @@ def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free
         offl = [c for c in cands if c[1] in ("partial_offload", "cpu_only") and c[0]["id"] in order]
         if not offl:
             disk_blocked = bool(memory_fits) and all(not disk_ok(m) for m in memory_fits)
-            reason = PLAIN_DISK if disk_blocked else PLAIN_MEMORY
-            technical = (f"no pick; memory_fits={[m['id'] for m in memory_fits]} skipped_disk={skipped_disk} "
+            pool = [m for m in models if disk_ok(m)] or list(models)
+            if not pool:
+                reason = PLAIN_DISK if disk_blocked else PLAIN_MEMORY
+                technical = (f"no pick; memory_fits={[m['id'] for m in memory_fits]} skipped_disk={skipped_disk} "
+                             f"vram_budget={vram} ram_usable={ram_usable} disk={free_disk_bytes}")
+                return {"pick": None, "mode": "none", "reason": reason, "hint": "", "warnings": warnings,
+                        "download_label": "", "speed": "blocked", "alternatives": [], "override": False,
+                        "plain": plain_setup({"pick": None, "mode": "none", "reason": reason, "hint": "", "warnings": warnings}),
+                        "debug": debug_block(None, "none", technical)}
+            m = min(pool, key=lambda x: x["file_size_bytes"])
+            mode = "too_weak"
+            if disk_blocked or not disk_ok(m):
+                warnings.append(PLAIN_DISK)
+            technical = (f"too_weak fallback pick={m['id']} quant={m['quant']} size={m['file_size_bytes']} "
+                         f"memory_fits={[x['id'] for x in memory_fits]} skipped_disk={skipped_disk} "
                          f"vram_budget={vram} ram_usable={ram_usable} disk={free_disk_bytes}")
-            return {"pick": None, "mode": "none", "reason": reason, "hint": "", "warnings": warnings,
-                    "download_label": "", "speed": "blocked", "alternatives": [], "override": False,
-                    "debug": debug_block(None, "none", technical)}
+            view = _view(m)
+            reason, hint = _plain_for(mode)
+            result = {"pick": view, "mode": mode, "reason": reason, "hint": hint, "warnings": warnings,
+                      "download_label": view["download_label"], "speed": _speed_for(mode), "alternatives": [], "override": False,
+                      "llama_server_extra_args": ["--cpu-moe"], "gpu": (best_gpu or {}).get("name"),
+                      "debug": debug_block(view, mode, technical)}
+            result["plain"] = plain_setup(result)
+            return result
         m, mode = min(offl, key=lambda c: order[c[0]["id"]])
         technical = (f"{mode} pick={m['id']} quant={m['quant']} size={m['file_size_bytes']} "
                      f"need={m['file_size_bytes'] + overhead} vram_budget={vram} ram_usable={ram_usable}")
@@ -163,11 +240,13 @@ def select(manifest: dict, best_gpu: dict | None, ram_total_mb: int | None, free
     reason, hint = _plain_for(mode)
     alts = [_view(c[0]) for c in cands if c[0]["id"] != m["id"]]
     alts.sort(key=lambda a: a["size_bytes"])
-    return {"pick": view, "mode": mode, "reason": reason, "hint": hint, "warnings": warnings,
+    result = {"pick": view, "mode": mode, "reason": reason, "hint": hint, "warnings": warnings,
             "download_label": view["download_label"], "speed": _speed_for(mode), "alternatives": alts[:6], "override": False,
             "llama_server_extra_args": ["--cpu-moe"] if mode in ("partial_offload", "cpu_only") else [],
             "gpu": (best_gpu or {}).get("name"),
             "debug": debug_block(view, mode, technical)}
+    result["plain"] = plain_setup(result)
+    return result
 
 
 if __name__ == "__main__":

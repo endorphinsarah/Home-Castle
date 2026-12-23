@@ -31,7 +31,9 @@ def test_hidden_kwargs_are_noop_off_windows(monkeypatch):
 
 def test_powershell_argv_is_hidden_noprofile_noninteractive():
     argv = winproc.powershell_argv("Get-Date")
-    assert argv[0] == "powershell.exe"
+    assert argv[0].lower().endswith("powershell.exe")
+    assert "system32" in argv[0].lower()
+    assert argv[0] != "powershell.exe"
     assert "-WindowStyle" in argv and argv[argv.index("-WindowStyle") + 1] == "Hidden"
     assert "-NoProfile" in argv and "-NonInteractive" in argv
     assert argv[-2:] == ["-Command", "Get-Date"]
@@ -96,6 +98,8 @@ def test_powershell_call_sites_use_hidden_argv():
         src = (APP / name).read_text(encoding="utf-8")
         assert "powershell_argv" in src
         assert '"powershell.exe"' not in src and "'powershell.exe'" not in src
+    win = (APP / "winproc.py").read_text(encoding="utf-8")
+    assert "System32" in win and "WindowsPowerShell" in win
 
 
 def test_helper_module_is_the_only_direct_subprocess_launcher():

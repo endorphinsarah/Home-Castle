@@ -1,98 +1,25 @@
 {
-  "schema_version": 1,
-  "_note": "Every entry was read from the Hugging Face tree API on 2026-12-12 (size = byte size, sha256 = LFS oid = SHA-256 of the file) and the resolve URL answered a HEAD request. These are community edits with intentionally reduced refusals (see each model card). min_vram_mb = (file size + 1.5 GiB overhead) in MiB: the VRAM needed to run fully on GPU. Speed is unmeasured. If a file changes upstream the download is refused on SHA-256 mismatch and the entry must be re-pinned on purpose.",
+  "schema_version": 2,
+  "_note": "Curated known-good helpers only. One entry per hardware tier. Each file is pinned by exact filename, Hugging Face URL, byte size and SHA-256. Auto-pick never leaves this list. Inference settings are pinned so replies stay as repeatable as the local helper allows.",
   "default_overhead_bytes": 1610612736,
+  "default_inference": {
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 1,
+    "seed": 1,
+    "ctx": 8192,
+    "reasoning": "off"
+  },
   "partial_offload_preference": [
-    "inkling-cyber-iq4-nl",
-    "inkling-cyber-gsq-rco-iq3-s",
-    "inkling-cyber-ap-q3-k-xl",
-    "qwen4-cyber-q3-k-m"
-  ],
-  "todo": [
-    "Qwen4 Q8_0 and the GSQ-RCO 12 GB builds are split across multiple files and are not listed.",
-    "A small (<=4B) fallback model for machines under 16 GB RAM is not chosen yet."
+    "helper-8gb",
+    "helper-6gb",
+    "helper-low",
+    "helper-high"
   ],
   "models": [
     {
-      "id": "qwen4-cyber-iq4-xs",
-      "family": "qwen4-cyber",
-      "params": "35B (3B active, MoE)",
-      "quant": "IQ4_XS",
-      "file": "Qwen4-35B-A3B-Cyber-IQ4_XS.gguf",
-      "file_size_bytes": 31885045600,
-      "sha256": "c387a3c7382bc1f7ab3b9e4fe8e5fd7bb41a83fd3288b8ed4115927f50776dbf",
-      "url": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF/resolve/main/Qwen4-35B-A3B-Cyber-IQ4_XS.gguf",
-      "min_vram_mb": 31944,
-      "source_page": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
-      "status": "verified"
-    },
-    {
-      "id": "qwen4-cyber-q3-k-m",
-      "family": "qwen4-cyber",
-      "params": "35B (3B active, MoE)",
-      "quant": "Q3_K_M",
-      "file": "Qwen4-35B-A3B-Cyber-Q3_K_M.gguf",
-      "file_size_bytes": 28613062496,
-      "sha256": "93999a8a5ab2e1ba5fc159319ad97042a40f77a8e9c488d2e6412cb41df772c0",
-      "url": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF/resolve/main/Qwen4-35B-A3B-Cyber-Q3_K_M.gguf",
-      "min_vram_mb": 28824,
-      "source_page": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
-      "status": "verified"
-    },
-    {
-      "id": "qwen4-cyber-q4-k-m",
-      "family": "qwen4-cyber",
-      "params": "35B (3B active, MoE)",
-      "quant": "Q4_K_M",
-      "file": "Qwen4-35B-A3B-Cyber-Q4_K_M.gguf",
-      "file_size_bytes": 32891809632,
-      "sha256": "ec9f7bb8f191c4e89771199f17a8f32d0472d8fcd2707f4c9daffeab073e6d4a",
-      "url": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF/resolve/main/Qwen4-35B-A3B-Cyber-Q4_K_M.gguf",
-      "min_vram_mb": 32905,
-      "source_page": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
-      "status": "verified"
-    },
-    {
-      "id": "qwen4-cyber-q5-k-m",
-      "family": "qwen4-cyber",
-      "params": "35B (3B active, MoE)",
-      "quant": "Q5_K_M",
-      "file": "Qwen4-35B-A3B-Cyber-Q5_K_M.gguf",
-      "file_size_bytes": 39478923104,
-      "sha256": "ebe6bbffafded351d97c753fd66414bf192fd808ec441b08df8b24b43ad50400",
-      "url": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF/resolve/main/Qwen4-35B-A3B-Cyber-Q5_K_M.gguf",
-      "min_vram_mb": 39187,
-      "source_page": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
-      "status": "verified"
-    },
-    {
-      "id": "qwen4-cyber-q6-k",
-      "family": "qwen4-cyber",
-      "params": "35B (3B active, MoE)",
-      "quant": "Q6_K",
-      "file": "Qwen4-35B-A3B-Cyber-Q6_K.gguf",
-      "file_size_bytes": 43757670240,
-      "sha256": "d1affeed46b56ab75b2f05d856faac6328a0f572be91457bc2a5afd60315880f",
-      "url": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF/resolve/main/Qwen4-35B-A3B-Cyber-Q6_K.gguf",
-      "min_vram_mb": 43267,
-      "source_page": "https://huggingface.co/sergiogmn/Qwen4-35B-A3B-Cyber-GGUF",
-      "status": "verified"
-    },
-    {
-      "id": "inkling-cyber-ap-q3-k-xl",
-      "family": "inkling-cyber",
-      "params": "26.4B (3.4B active, looped MoE)",
-      "quant": "AP-Q3_K_XL",
-      "file": "Inkling-2-Mini-Cyber-AP-Q3_K_XL.gguf",
-      "file_size_bytes": 13638631840,
-      "sha256": "a8dfa12d01129078fce2333a0f476579470680f3c54734e51e6c0ee54e2b157f",
-      "url": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF/resolve/main/Inkling-2-Mini-Cyber-AP-Q3_K_XL.gguf",
-      "min_vram_mb": 14543,
-      "source_page": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF",
-      "status": "verified"
-    },
-    {
-      "id": "inkling-cyber-gsq-rco-iq3-s",
+      "id": "helper-low",
+      "tier": "no-gpu-low-ram",
       "family": "inkling-cyber",
       "params": "26.4B (3.4B active, looped MoE)",
       "quant": "GSQ-RCO-IQ3_S",
@@ -102,10 +29,41 @@
       "url": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF/resolve/main/Inkling-2-Mini-Cyber-GSQ-RCO-IQ3_S.gguf",
       "min_vram_mb": 12467,
       "source_page": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF",
-      "status": "verified"
+      "status": "verified",
+      "inference": {
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "top_k": 1,
+        "seed": 1,
+        "ctx": 4096,
+        "reasoning": "off"
+      }
     },
     {
-      "id": "inkling-cyber-iq4-nl",
+      "id": "helper-6gb",
+      "tier": "6gb",
+      "family": "inkling-cyber",
+      "params": "26.4B (3.4B active, looped MoE)",
+      "quant": "AP-Q3_K_XL",
+      "file": "Inkling-2-Mini-Cyber-AP-Q3_K_XL.gguf",
+      "file_size_bytes": 13638631840,
+      "sha256": "a8dfa12d01129078fce2333a0f476579470680f3c54734e51e6c0ee54e2b157f",
+      "url": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF/resolve/main/Inkling-2-Mini-Cyber-AP-Q3_K_XL.gguf",
+      "min_vram_mb": 14543,
+      "source_page": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF",
+      "status": "verified",
+      "inference": {
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "top_k": 1,
+        "seed": 1,
+        "ctx": 8192,
+        "reasoning": "off"
+      }
+    },
+    {
+      "id": "helper-8gb",
+      "tier": "8gb",
       "family": "inkling-cyber",
       "params": "26.4B (3.4B active, looped MoE)",
       "quant": "IQ4_NL",
@@ -115,10 +73,19 @@
       "url": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF/resolve/main/Inkling-2-Mini-Cyber-IQ4_NL.gguf",
       "min_vram_mb": 18348,
       "source_page": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF",
-      "status": "verified"
+      "status": "verified",
+      "inference": {
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "top_k": 1,
+        "seed": 1,
+        "ctx": 8192,
+        "reasoning": "off"
+      }
     },
     {
-      "id": "inkling-cyber-q6-k",
+      "id": "helper-high",
+      "tier": "multi-gpu-high-vram",
       "family": "inkling-cyber",
       "params": "26.4B (3.4B active, looped MoE)",
       "quant": "Q6_K",
@@ -128,20 +95,15 @@
       "url": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF/resolve/main/Inkling-2-Mini-Cyber-Q6_K.gguf",
       "min_vram_mb": 25091,
       "source_page": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF",
-      "status": "verified"
-    },
-    {
-      "id": "inkling-cyber-q8-0",
-      "family": "inkling-cyber",
-      "params": "26.4B (3.4B active, looped MoE)",
-      "quant": "Q8_0",
-      "file": "Inkling-2-Mini-Cyber-Q8_0.gguf",
-      "file_size_bytes": 27820099264,
-      "sha256": "cf1bd6b16c1e49663a8275bde63a3f41db9b22c9a4644a3c599918c32ce9b168",
-      "url": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF/resolve/main/Inkling-2-Mini-Cyber-Q8_0.gguf",
-      "min_vram_mb": 28068,
-      "source_page": "https://huggingface.co/sergiogmn/Inkling-2-Mini-Cyber-GGUF",
-      "status": "verified"
+      "status": "verified",
+      "inference": {
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "top_k": 1,
+        "seed": 1,
+        "ctx": 8192,
+        "reasoning": "off"
+      }
     }
   ]
 }

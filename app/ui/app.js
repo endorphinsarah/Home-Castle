@@ -6,7 +6,7 @@ function hhLog(event, detail) { if (window.hhClientLog) window.hhClientLog(event
 function hhShowBootError(text) { if (window.hhShowBootError) window.hhShowBootError(text); }
 function hhHideBootError() { const b = $("booterror"); if (b) b.className = "card hidden"; }
 let state = null, lastHistoryLen = -1, lastChipKey = "", lastError = null, overlay = null, overlayData = null;
-let approvalBusy = false, nextBusy = false;
+let approvalBusy = false, nextBusy = false, homeBusy = false;
 const localNotes = [], openTech = new Set(), explained = {}, cardKeys = {}, spotDraft = {}, notSure = new Set();
 const $ = (id) => document.getElementById(id);
 
@@ -87,8 +87,9 @@ function renderHeader() {
   bar.append(model);
   const n = s.network, hs = n.home.status;
   const nettxt = n.label || (n.ssid ? "Wi-Fi: " + n.ssid : "No home network");
-  bar.append(el("span", { class: "pill " + (hs === "mismatch" ? "bad" : ""), title: n.home.plain || "" }, nettxt + (hs === "match" ? " \u00b7 home \u2713" : hs === "mismatch" ? " \u00b7 \u26a0 not your saved home" : "")));
-  if (n.vpn.length) bar.append(el("span", { class: "pill warnpill", title: "Please pause your VPN while checking your home network" }, "\u26a0 VPN on"));
+  bar.append(el("span", { class: "pill " + (hs === "mismatch" || hs === "unknown" ? "bad" : ""), title: n.home.plain || "" }, nettxt + (hs === "match" ? " \u00b7 home \u2713" : hs === "mismatch" || hs === "unknown" ? " \u00b7 \u26a0 not your saved home" : "")));
+  if (n.vpn_unknown) bar.append(el("span", { class: "pill warnpill", title: "Home Castle could not tell whether a VPN is on. Please try again in a moment." }, "\u26a0 VPN check failed"));
+  else if ((n.vpn || []).length) bar.append(el("span", { class: "pill warnpill", title: "Please pause your VPN while checking your home network" }, "\u26a0 VPN on"));
   bar.append(el("span", { class: "pill " + (s.offline.offline ? "" : "warnpill"), title: s.offline.label }, s.offline.offline ? "Offline mode" : "Online: downloading"));
   const st = $("stages"); st.replaceChildren();
   state.stages.forEach((g, i) => {
@@ -201,8 +202,8 @@ async function decideProposal(p, approve, approveBtn, declineBtn) {
     if (stale) {
       try { state = await api("/api/state"); } catch (_) { /* keep the original error path below */ }
       const stillPending = !!(state && (state.pending || []).some((x) => x.id === p.id));
-      const jobStarted = !!(state && state.job && (state.job.status === "running" || state.job.status === "done"));
-      if (stillPending && !jobStarted) fail(e);
+      const jobRunning = !!(state && state.job && state.job.status === "running");
+      if (!jobRunning) fail(e);
     } else fail(e);
   } finally {
     approvalBusy = false;
@@ -249,8 +250,11 @@ function renderJob() {
         jb.append(el("div", { class: "mut" }, left > 0 ? "About " + fmtMin(left) + " left (estimate from " + j.estimate.basis + ")" : "Taking longer than expected. It is still working; you can cancel."));
       }
       if (pct !== null) { const b = el("div", { class: "bar", role: "progressbar", "aria-valuenow": pct }, el("div")); b.firstChild.style.width = pct + "%"; jb.append(b); }
-      if (j.cancellable) jb.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/cancel", {}); if (!r.cancelled) addMsg("note", r.reason); else addMsg("note", "Look-around cancelled. Nothing was changed on any device."); }) }, "Cancel look-around")));
-    } else if (j.status === "cancelled") jb.append(el("div", { class: "warn" }, "Cancelled. Nothing was changed on any device. Press Next step to start again."));
+      if (j.cancellable) {
+        const download = /download/i.test(j.label || "");
+        jb.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/cancel", {}); if (!r.cancelled) addMsg("note", r.reason); else addMsg("note", download ? "Download stopped. You can start it again whenever you like." : "Look-around cancelled. Nothing was changed on any device."); }) }, download ? "Cancel download" : "Cancel look-around")));
+      }
+    } else if (j.status === "cancelled") jb.append(el("div", { class: "warn" }, /download/i.test(j.label || "") ? "Download stopped. You can start it again whenever you like." : "Cancelled. Nothing was changed on any device. Press Next step to start again."));
     else if (j.status === "error") {
       const f = j.friendly;
       jb.append(el("div", { class: "bad" }, f ? f.title : "Error: " + j.error));
@@ -260,13 +264,13 @@ function renderJob() {
   });
 }
 function renderError() {
-  setCard("errorcard", [lastError ? lastError.details : null], (c) => {
+  setCard("errorcard", [lastError, lastError && lastError.title, lastError && lastError.message, lastError && lastError.details], (c) => {
     if (!lastError) { c.className = "card hidden"; return; }
     const f = lastError; c.className = "card errorcard";
     c.append(el("h2", null, "Something needs attention"), el("div", { class: "big" }, f.title), el("div", null, f.message), el("div", null, el("b", null, "Next step: "), f.next_step));
     if (f.link) c.append(el("div", null, el("a", { href: f.link, target: "_blank", rel: "noopener noreferrer" }, "Microsoft download page")));
     c.append(el("div", { class: "row" },
-      el("button", { class: "secondary", onclick: (ev) => { copyText(f.details).then(() => { ev.target.textContent = "Copied"; }); } }, "Copy details"),
+      el("button", { class: "secondary", onclick: (ev) => { copyText(f.details || "").then(() => { ev.target.textContent = "Copied"; }); } }, "Copy details"),
       el("button", { class: "secondary", onclick: () => { lastError = null; renderError(); } }, "Dismiss"),
       el("button", { class: "secondary", onclick: () => openOverlay("selfcheck") }, "Is everything working?")));
   });
@@ -279,9 +283,13 @@ function selectedHomeIndex(connections) {
 function renderNetwork() {
   const s = state, n = s.status.network;
   const connections = s.home_connections || n.connections || [];
-  setCard("homenet", [s.home_confirmed, connections, n.home, n.vpn, n.ssid, n.label, n.private, s.candidates.length], (sn) => {
+  setCard("homenet", [s.home_confirmed, connections, n.home, n.vpn, n.vpn_unknown, n.ssid, n.label, n.private, s.candidates.length], (sn) => {
     sn.append(el("h2", null, "Your home network"));
-    if (n.vpn.length) {
+    if (n.vpn_unknown) {
+      sn.append(el("div", { class: "warn" }, "Home Castle could not tell whether a VPN is on. Please try again in a moment."));
+      return;
+    }
+    if ((n.vpn || []).length) {
       sn.append(el("div", { class: "warn" }, "Please pause your VPN while checking your home network."));
       return;
     }
@@ -291,7 +299,7 @@ function renderNetwork() {
     }
     if (!s.candidates.length) { sn.append(el("div", { class: "warn" }, "No home network was found. Connect this PC to your home Wi-Fi or cable, then open the app again.")); return; }
     if (!connections.length) { sn.append(el("div", { class: "warn" }, "This doesn't look like a private home network.")); return; }
-    if (n.home.status === "mismatch") sn.append(el("div", { class: "bad" }, n.home.plain));
+    if (n.home.status === "mismatch" || n.home.status === "unknown") sn.append(el("div", { class: "bad" }, n.home.plain));
     else if (n.home.status === "match") sn.append(el("div", { class: "ok" }, "This is your saved home network."));
     else sn.append(el("div", { class: "mut" }, "The first home network you confirm is saved. After that, Home Castle stays locked to it."));
     if (connections.length === 1) {
@@ -303,9 +311,9 @@ function renderNetwork() {
     }
     const row = el("div", { class: "row" });
     if (n.home.status === "mismatch") {
-      row.append(el("button", { onclick: () => act(async () => { const r = await api("/api/home/save", { index: selectedHomeIndex(connections) }); addMsg("note", "Saved " + (r.label || "this connection") + " as your home network."); }) }, "This is my home network now"));
-    } else {
-      row.append(el("button", { onclick: () => act(async () => { const r = await api("/api/home/confirm", { index: selectedHomeIndex(connections) }); if (r.home_saved_now) addMsg("note", "Saved " + (r.label || "this connection") + " as your home network."); }) }, "Yes, I'm on my home network"));
+      row.append(el("button", { onclick: () => { if (homeBusy) return; homeBusy = true; act(async () => { const r = await api("/api/home/save", { index: selectedHomeIndex(connections) }); addMsg("note", "Saved " + (r.label || "this connection") + " as your home network."); }).finally(() => { homeBusy = false; }); } }, "This is my home network now"));
+    } else if (n.home.status !== "unknown") {
+      row.append(el("button", { onclick: () => { if (homeBusy) return; homeBusy = true; act(async () => { const r = await api("/api/home/confirm", { index: selectedHomeIndex(connections) }); if (r.home_saved_now) addMsg("note", "Saved " + (r.label || "this connection") + " as your home network."); }).finally(() => { homeBusy = false; }); } }, "Yes, I'm on my home network"));
     }
     sn.append(row);
   });
@@ -514,7 +522,7 @@ function renderModelCard() {
   const needs = !!s.llm.needs_choice;
   const card = $("modelcard");
   if (needs && planFor !== (s.llm.label || "choice")) { planFor = s.llm.label || "choice"; loadPlan(); }
-  const key = (s.llm.label || "") + "|" + (plan ? "p" : "n") + "|" + (needs ? s.pending.length : 0);
+  const key = (s.llm.label || "") + "|" + (plan ? "p" : "n") + "|" + (needs ? s.pending.length : 0) + "|" + ((s.job && s.job.status) || "") + "|" + ((s.job && s.job.label) || "");
   if (key === modelKey) return;
   modelKey = key; card.replaceChildren(el("h2", null, "AI helper setup"));
   if (!needs) {
@@ -527,31 +535,41 @@ function renderModelCard() {
   }
   if (!plan) { card.append(el("div", { class: "mut" }, "Checking this computer...")); return; }
   if (plan.error) { card.append(el("div", { class: "bad" }, plan.error)); card.append(el("div", { class: "row" }, practiceButton())); return; }
-  if (!plan.hardware || !plan.selection) { card.append(el("div", { class: "mut" }, "Computer details are not available yet.")); return; }
-  const hw = plan.hardware, g = hw.best_gpu, sel = plan.selection;
-  card.append(el("div", { class: sel.speed === "fast" ? "ok" : "warn" }, sel.reason || "Checking this computer..."));
-  if (sel.hint) card.append(el("div", { class: "mut" }, sel.hint));
-  if (sel.pick) card.append(el("div", null, sel.download_label || (sel.pick.size_gb + " GB download")));
-  (sel.warnings || []).forEach((w) => card.append(el("div", { class: "warn" }, w)));
+  if (!plan.selection) { card.append(el("div", { class: "mut" }, "Checking this computer...")); return; }
+  const hw = plan.hardware || {}, g = hw.best_gpu, sel = plan.selection, plain = plan.plain || {};
+  card.append(el("div", { class: "ok" }, plain.headline || "We picked the best AI helper for this computer."));
+  if (plain.speed && plain.speed !== plain.headline) card.append(el("div", { class: sel.speed === "fast" ? "ok" : "warn" }, plain.speed));
+  if (plain.size) card.append(el("div", null, "Download size: " + plain.size + "."));
+  if (plain.time) card.append(el("div", { class: "mut" }, plain.time));
+  if (plain.hint) card.append(el("div", { class: "mut" }, plain.hint));
+  (plain.warnings || sel.warnings || []).forEach((w) => card.append(el("div", { class: "warn" }, w)));
   const dd = el("select", { id: "modelpick", "aria-label": "Choose a different helper" });
-  dd.append(el("option", { value: "" }, sel.pick ? "Use the suggested helper" : "Choose a helper..."));
-  (plan.all_models || []).forEach((m) => dd.append(el("option", { value: m.id }, m.label || (m.size_gb + " GB helper"))));
+  dd.append(el("option", { value: "" }, "Use the suggested helper"));
+  (plan.all_models || []).forEach((m) => dd.append(el("option", { value: m.id }, m.label || ((m.size_gb || "") + " GB helper"))));
   if (selModel) dd.value = selModel;
   dd.onchange = () => { selModel = dd.value || null; };
   const details = el("details", { class: "tech" }, el("summary", null, "Technical details"));
   details.append(el("div", { class: "mut" }, g ? "Graphics card: " + g.name : "Graphics card: none detected"));
   details.append(el("div", { class: "mut" }, "Memory: " + (hw.ram && hw.ram.total_mb ? (hw.ram.total_mb / 1024).toFixed(0) + " GB" : "unknown")));
   details.append(el("div", { class: "mut" }, "Free storage: " + (hw.free_disk_gb != null ? hw.free_disk_gb + " GB" : "unknown")));
+  if (plan.custom_path) details.append(el("div", { class: "mut" }, "A custom helper file is set on this computer."));
   details.append(el("div", { class: "mut" }, "Choose a different helper"));
   details.append(dd);
   card.append(details);
-  const queued = s.pending.some((p) => p.action === "download_model");
-  card.append(el("div", { class: "row" }, el("button", { disabled: queued ? "disabled" : null, onclick: async () => {
-    const id = dd.value || (sel.pick && sel.pick.id); if (!id) { addMsg("note", "Pick a helper first."); return; }
-    try { await api("/api/setup/accept", { model_id: id }); addMsg("note", "Choice saved. Approve the download card to fetch it. The app checks the file is the right one before use."); } catch (e) { addMsg("note", (e.friendly && e.friendly.message) || "Could not save that choice. Try again."); }
+  const downloading = s.job && s.job.status === "running" && /download/i.test(s.job.label || "");
+  const reuse = !!plain.reuse;
+  card.append(el("div", { class: "row" }, el("button", { disabled: downloading ? "disabled" : null, onclick: async () => {
+    if (downloading) return;
+    const id = dd.value || plain.model_id || (sel.pick && sel.pick.id); if (!id) { addMsg("note", "The helper is not ready to download yet. Try again in a moment."); return; }
+    try {
+      const r = await api("/api/setup/accept", { model_id: id });
+      if (r.started) addMsg("note", "The AI helper download has started. You can stop it at any time.");
+      else addMsg("note", "The AI helper already on this computer is ready to use.");
+    } catch (e) { addMsg("note", (e.friendly && e.friendly.message) || "Could not start that download. Try again."); }
     modelKey = ""; refresh();
-  } }, queued ? "Download card is waiting above" : "Accept and continue")));
-  card.append(el("div", { class: "mut" }, "Nothing is downloaded until you click Approve on the download card."));
+  } }, downloading ? "Downloading the AI helper" : (plain.button || (reuse ? "Use the AI helper already on this computer" : "Download the AI helper")))));
+  if (downloading) card.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/cancel", {}); if (r.cancelled) addMsg("note", "Download stopped. You can start it again whenever you like."); }) }, "Cancel download")));
+  if (!reuse) card.append(el("div", { class: "mut" }, "You can stop the download at any time."));
   card.append(el("div", { class: "row" }, practiceButton()));
   card.append(el("div", { class: "mut" }, "Practice offline uses a built-in stand-in, so you can try the chat and the first castle step with no helper download."));
 }

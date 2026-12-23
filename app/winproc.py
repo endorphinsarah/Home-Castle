@@ -80,6 +80,17 @@ def call(*popenargs, **kwargs):
     return subprocess.call(*popenargs, **_merge(kwargs))
 
 
+def powershell_exe() -> str:
+    """Full System32 path so a planted powershell.exe on PATH cannot run."""
+    root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
 def powershell_argv(command: str) -> list[str]:
     """Fixed powershell.exe argv: hidden window, no profile, non-interactive."""
-    return ["powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command", command]
+    return [powershell_exe(), "-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command", command]
+
+
+def taskkill_exe() -> str:
+    root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return os.path.join(root, "System32", "taskkill.exe")

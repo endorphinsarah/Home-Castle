@@ -37,10 +37,15 @@ async function load(mod) {
       : p === "/api/explain" ? { text: "Simple words.", source: "built-in" } : p === "/api/audit" ? { entries: [{ when: "Dec 12", kind: "you", text: "You confirmed your home network." }] } : {};
     if (p === "/api/setup/plan") {
       j = { hardware: { best_gpu: { name: "NVIDIA GeForce RTX 3070 Ti", vram_total_mb: 8192, vram_free_mb: 1600 }, ram: { total_mb: 32768 }, free_disk_gb: 3749.2 },
-        selection: { pick: { id: "inkling-cyber-iq4-nl", size_gb: 17.6, label: "17.6 GB helper" }, mode: "partial_offload", speed: "slower",
+        selection: { pick: { id: "helper-8gb", size_gb: 17.6, label: "17.6 GB helper" }, mode: "partial_offload", speed: "slower",
           reason: "Your computer can run your helper, though it will run a little slower than usual right now.",
           hint: "Closing heavy apps or games can speed it up.", download_label: "17.6 GB download", warnings: [] },
-        all_models: [{ id: "inkling-cyber-iq4-nl", size_gb: 17.6, label: "17.6 GB helper" }] };
+        plain: { headline: "We picked the best AI helper for this computer.",
+          speed: "We picked the best AI helper for this computer. Your computer can run your helper, though it will run a little slower than usual right now.",
+          hint: "Closing heavy apps or games can speed it up.", size: "about 18 GB",
+          time: "About 60 minutes on a typical home connection.", button: "Download the AI helper",
+          warnings: [], reuse: false, model_id: "helper-8gb" },
+        all_models: [{ id: "helper-8gb", size_gb: 17.6, label: "17.6 GB helper" }] };
     }
     return { ok: true, json: async () => j, statusText: "" };
   };
@@ -94,23 +99,32 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
   sb.fail({ message: "x", friendly: { code: "scan_failed", title: "The look around did not finish", message: "msg", next_step: "Press Next step and Approve again.", link: null, details: "code=scan_failed" } });
   assert(/look around did not finish/.test(txt(ids.errorcard)) && btn(ids.errorcard, "Copy details"), "error card");
   btn(ids.errorcard, "Copy details").onclick({ target: {} }); await new Promise((r) => setImmediate(r)); assert.strictEqual(sb.__copied, "code=scan_failed");
+  sb.fail({ message: "x", friendly: { code: "unknown", title: "Something went wrong", message: "msg", next_step: "Try again." } });
+  assert(btn(ids.errorcard, "Dismiss"), "error card Dismiss exists when details are missing");
+  btn(ids.errorcard, "Dismiss").onclick();
+  assert(ids.errorcard.className.includes("hidden"), "Dismiss hides the error card when details are missing");
 
   // 5. overlays render: about, settings, audit, selfcheck
-  for (const [name, needle] of [["about", "It DOES"], ["settings", "Text size"], ["audit", "You confirmed"], ["selfcheck", "Choose a helper"]]) {
+  for (const [name, needle] of [["about", "It DOES"], ["settings", "Text size"], ["audit", "You confirmed"], ["selfcheck", "helper"]]) {
     await sb.openOverlay(name); for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
     assert(txt(ids.overlay).includes(needle), name + " overlay lacks '" + needle + "'");
   }
   // 6. helper setup card stays grandma-plain; technical details stay collapsed
   ({ sb, ids } = await load((S) => {
     S.settings.first_run_ack = true;
-    S.llm = { state: "needs_setup", message: "Choose a helper on the setup card, or use Practice offline.", label: "Choose a helper", needs_choice: true };
-    S.status.model = { dot: "amber", label: "Choose a helper", state: "needs_setup", can_restart: true };
+    S.llm = { state: "needs_setup", message: "Download the AI helper on the setup card, or use Practice offline.", label: "Download the helper", needs_choice: true };
+    S.status.model = { dot: "amber", label: "Download the helper", state: "needs_setup", can_restart: true };
   }));
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
   const setup = txt(ids.modelcard);
-  assert(/little slower than usual/.test(setup) && /17\.6 GB download/.test(setup) && /Closing heavy apps or games can speed it up/.test(setup), "plain helper setup summary: " + setup);
-  assert(!/IQ4_NL|partial offload|MoE|GiB|Or override|GPU:|system RAM|full-GPU/i.test(setup), "helper setup still shows jargon: " + setup);
   const tech = find(ids.modelcard, (n) => n.tag === "details")[0];
+  const defaultSetup = setup.replace(txt(tech) || "", "");
+  assert(/We picked the best AI helper for this computer/.test(defaultSetup) && /about 18 GB/.test(defaultSetup) && /typical home connection/.test(defaultSetup), "plain helper setup summary: " + defaultSetup);
+  assert(btn(ids.modelcard, "Download the AI helper"), "primary download button");
+  assert(/You can stop the download at any time/.test(defaultSetup), "download card says it can be stopped");
+  assert(!/Nothing is downloaded until you click Approve/.test(defaultSetup), "download button is the approval");
+  assert(!/IQ4_NL|IQ4|Q4_|Q5_|Q6_|Q8_|UD-|K_M|K_XL|GGUF|partial offload|MoE|GiB|VRAM|Or override|GPU:|system RAM|full-GPU/i.test(defaultSetup), "default helper setup still shows jargon: " + defaultSetup);
+  assert(!/17\.6 GB helper/.test(defaultSetup), "default view must not list helper options: " + defaultSetup);
   assert(tech && !tech.attrs.open && tech.attrs.open !== "", "technical details closed by default");
   assert(/Technical details/.test(txt(tech)) && /Choose a different helper/.test(txt(tech)), "collapsed technical details");
   assert(/Close other apps/.test(txt(ids.gpucard)) && !/graphics memory|VRAM|GiB|known_heavy|gpu_compute|PID |\.exe/i.test(txt(ids.gpucard)), "gpu card stays plain");

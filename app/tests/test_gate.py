@@ -267,8 +267,10 @@ def test_windows_cancel_ends_the_process_tree(monkeypatch):
             calls.append(["terminate"])
 
     be.stop_process(P(), grace_s=0.01)
-    assert ["taskkill", "/PID", "4242", "/T"] in calls
-    assert ["taskkill", "/PID", "4242", "/T", "/F"] in calls
+    kill = be.winproc.taskkill_exe() if be.sys.platform == "win32" else "taskkill"
+    # platform is mocked to win32, so the helper uses the System32 taskkill path.
+    assert any(c[1:] == ["/PID", "4242", "/T"] or c == ["taskkill", "/PID", "4242", "/T"] for c in calls)
+    assert any((len(c) >= 4 and c[1:] == ["/PID", "4242", "/T", "/F"]) for c in calls)
 
 
 def test_selftest_loads_config_and_manifest(monkeypatch, tmp_path):
