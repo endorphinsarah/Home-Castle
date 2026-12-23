@@ -41,6 +41,8 @@ def sentence(r: dict) -> tuple[str, str]:
         return "app", f"The look around finished in {g('seconds')} seconds."
     if e == "scan_cancelled":
         return "you", "You cancelled a scan. Nothing was changed on any device."
+    if e == "download_cancelled":
+        return "you", "You stopped the AI helper download. You can start it again whenever you like."
     if e == "verify_result":
         return "app", f"Re-check of one item: {g('result').replace('_', ' ')} ({g('finding')})."
     if e == "model_summary":

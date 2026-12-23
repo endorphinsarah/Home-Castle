@@ -735,8 +735,11 @@ class Backend:
         return fn() if fn else {"available": False}
 
     def accept_model(self, model_id: str) -> dict:
-        """User accepted the recommendation or picked another model. Records the choice, then (if the file is
-        missing) creates the usual gated download proposal: nothing is downloaded until Approve is clicked."""
+        """The Download button is the human approval for the helper download.
+
+        Records the choice, writes the same allowlist/audit trail as Approve, and starts the download.
+        Scans and every network or system change still wait for a separate Approve card.
+        """
         with self.lock:
             if not model_id:
                 plan = self.setup_plan()
@@ -746,10 +749,13 @@ class Backend:
             self.llm_mgr.set_choice(model_id)
             self._ledger("model_choice", model_id=model_id)
             info = self.llm_mgr.download_info()
-            prop = self._make_proposal("download_model", {}, "user_setup").view(self.clock()) if info else None
             if info is None:
                 diaglog.log("INFO", "model_reuse_no_download", model_id=model_id, state=self.llm_mgr.state)
-            return {"proposal": prop, "llm": {"state": self.llm_mgr.state, "message": self.llm_mgr.message}}
+                return {"proposal": None, "started": False, "llm": {"state": self.llm_mgr.state, "message": self.llm_mgr.message}}
+            prop = self._make_proposal("download_model", {}, "user_setup")
+            approved = self.approve(prop.id)
+            return {"proposal": None, "started": True, "approved": approved,
+                    "llm": {"state": self.llm_mgr.state, "message": self.llm_mgr.message}}
 
     def propose_next(self) -> dict | None:
         """Rules-based suggestion (no model). Also the fallback if the model is down.
@@ -761,8 +767,6 @@ class Backend:
             existing = self._pending_proposal()
             if existing:
                 return existing.view(self.clock())
-            if self.llm_mgr.download_info() and self.llm_mgr.state == "model_missing":
-                return self._make_proposal("download_model", {}, "rules").view(self.clock())
             for n in self.allowed_now(for_model=True):
                 return self._make_proposal(n, {}, "rules").view(self.clock())
             return None
@@ -800,7 +804,7 @@ class Backend:
             self._ledger("proposal_approved", id=pid, action=p.action, elevated=bool(elevated), command=p.display)
             if spec.kind == "setup":
                 if p.action == "download_model":
-                    self._start_job("Downloading the AI helper", lambda: self._do_download(p))
+                    self._start_job("Downloading the AI helper", lambda: self._do_download(p), cancellable=True)
                 else:
                     self._start_job(spec.title, lambda: self._do_reminder(p))
             else:
@@ -852,13 +856,14 @@ class Backend:
         threading.Thread(target=runner, daemon=True).start()
 
     def cancel(self) -> dict:
-        """Stop a running built-in scan. The look is read-only and ends as soon as the current check finishes."""
+        """Stop a running look-around or helper download."""
         with self.lock:
             j = self.job
             if j.get("status") != "running" or not j.get("cancellable"):
-                raise PolicyError("There is no scan to cancel right now.")
+                raise PolicyError("There is nothing to cancel right now.")
             self._cancel.set()
-        diaglog.log("INFO", "cancel_requested", result="builtin-scan")
+            download = "download" in str(j.get("label") or "").lower()
+        diaglog.log("INFO", "cancel_requested", result="download" if download else "builtin-scan")
         return {"cancelled": True}
 
     def _progress(self, phase, done, total):
@@ -867,10 +872,20 @@ class Backend:
 
     def _do_download(self, p: Proposal) -> None:
         try:
-            self.llm_mgr.download(self._progress)
+            self.llm_mgr.download(self._progress, cancel=self._cancel)
+        except llmmod.DownloadCancelled:
+            p.status = "cancelled"
+            self._ledger("download_cancelled", action=p.action)
+            diaglog.log("INFO", "model_download_cancelled", action=p.action)
+            raise Cancelled()
         except Exception as e:
             diaglog.exception("model_download_failed", e)
             raise
+        if self._cancel.is_set():
+            p.status = "cancelled"
+            self._ledger("download_cancelled", action=p.action)
+            diaglog.log("INFO", "model_download_cancelled", action=p.action)
+            raise Cancelled()
         p.status = "done"
         self.llm_mgr.start()
         self._ledger("model_ready")

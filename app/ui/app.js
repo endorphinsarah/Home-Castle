@@ -250,8 +250,11 @@ function renderJob() {
         jb.append(el("div", { class: "mut" }, left > 0 ? "About " + fmtMin(left) + " left (estimate from " + j.estimate.basis + ")" : "Taking longer than expected. It is still working; you can cancel."));
       }
       if (pct !== null) { const b = el("div", { class: "bar", role: "progressbar", "aria-valuenow": pct }, el("div")); b.firstChild.style.width = pct + "%"; jb.append(b); }
-      if (j.cancellable) jb.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/cancel", {}); if (!r.cancelled) addMsg("note", r.reason); else addMsg("note", "Look-around cancelled. Nothing was changed on any device."); }) }, "Cancel look-around")));
-    } else if (j.status === "cancelled") jb.append(el("div", { class: "warn" }, "Cancelled. Nothing was changed on any device. Press Next step to start again."));
+      if (j.cancellable) {
+        const download = /download/i.test(j.label || "");
+        jb.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/cancel", {}); if (!r.cancelled) addMsg("note", r.reason); else addMsg("note", download ? "Download stopped. You can start it again whenever you like." : "Look-around cancelled. Nothing was changed on any device."); }) }, download ? "Cancel download" : "Cancel look-around")));
+      }
+    } else if (j.status === "cancelled") jb.append(el("div", { class: "warn" }, /download/i.test(j.label || "") ? "Download stopped. You can start it again whenever you like." : "Cancelled. Nothing was changed on any device. Press Next step to start again."));
     else if (j.status === "error") {
       const f = j.friendly;
       jb.append(el("div", { class: "bad" }, f ? f.title : "Error: " + j.error));
@@ -519,7 +522,7 @@ function renderModelCard() {
   const needs = !!s.llm.needs_choice;
   const card = $("modelcard");
   if (needs && planFor !== (s.llm.label || "choice")) { planFor = s.llm.label || "choice"; loadPlan(); }
-  const key = (s.llm.label || "") + "|" + (plan ? "p" : "n") + "|" + (needs ? s.pending.length : 0);
+  const key = (s.llm.label || "") + "|" + (plan ? "p" : "n") + "|" + (needs ? s.pending.length : 0) + "|" + ((s.job && s.job.status) || "") + "|" + ((s.job && s.job.label) || "");
   if (key === modelKey) return;
   modelKey = key; card.replaceChildren(el("h2", null, "AI helper setup"));
   if (!needs) {
@@ -553,18 +556,20 @@ function renderModelCard() {
   details.append(el("div", { class: "mut" }, "Choose a different helper"));
   details.append(dd);
   card.append(details);
-  const queued = s.pending.some((p) => p.action === "download_model");
+  const downloading = s.job && s.job.status === "running" && /download/i.test(s.job.label || "");
   const reuse = !!plain.reuse;
-  card.append(el("div", { class: "row" }, el("button", { disabled: queued ? "disabled" : null, onclick: async () => {
+  card.append(el("div", { class: "row" }, el("button", { disabled: downloading ? "disabled" : null, onclick: async () => {
+    if (downloading) return;
     const id = dd.value || plain.model_id || (sel.pick && sel.pick.id); if (!id) { addMsg("note", "The helper is not ready to download yet. Try again in a moment."); return; }
     try {
       const r = await api("/api/setup/accept", { model_id: id });
-      if (r.proposal) addMsg("note", "Approve the download card to fetch it. The app checks the file is the right one before use.");
+      if (r.started) addMsg("note", "The AI helper download has started. You can stop it at any time.");
       else addMsg("note", "The AI helper already on this computer is ready to use.");
     } catch (e) { addMsg("note", (e.friendly && e.friendly.message) || "Could not start that download. Try again."); }
     modelKey = ""; refresh();
-  } }, queued ? "Download card is waiting above" : (plain.button || (reuse ? "Use the AI helper already on this computer" : "Download the AI helper")))));
-  if (!reuse) card.append(el("div", { class: "mut" }, "Nothing is downloaded until you click Approve on the download card."));
+  } }, downloading ? "Downloading the AI helper" : (plain.button || (reuse ? "Use the AI helper already on this computer" : "Download the AI helper")))));
+  if (downloading) card.append(el("div", { class: "row" }, el("button", { class: "secondary", onclick: () => act(async () => { const r = await api("/api/cancel", {}); if (r.cancelled) addMsg("note", "Download stopped. You can start it again whenever you like."); }) }, "Cancel download")));
+  if (!reuse) card.append(el("div", { class: "mut" }, "You can stop the download at any time."));
   card.append(el("div", { class: "row" }, practiceButton()));
   card.append(el("div", { class: "mut" }, "Practice offline uses a built-in stand-in, so you can try the chat and the first castle step with no helper download."));
 }

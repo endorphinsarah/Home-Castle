@@ -256,7 +256,7 @@ def test_cancel_stops_the_builtin_scan_cleanly(make):
 
 def test_cancel_when_nothing_running_and_for_elevated_jobs(make):
     b = make()
-    with pytest.raises(PolicyError, match="no scan to cancel"):
+    with pytest.raises(PolicyError, match="nothing to cancel"):
         b.cancel()
     b.job = {"status": "running", "cancellable": False}
     with pytest.raises(PolicyError):

@@ -54,6 +54,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class DownloadCancelled(LLMError):
+    """The user stopped the helper download."""
+
+
 def assert_loopback(url: str) -> None:
     host = urllib.parse.urlparse(url).hostname
     if host not in LOOPBACK:
@@ -184,7 +188,7 @@ class OpenAICompatClient(LLMClient):
     def chat(self, messages, json_mode=False, max_tokens=1500, timeout=900):
         inf = self.inference
         body = {"model": self.model, "messages": messages, "temperature": inf["temperature"], "top_p": inf["top_p"],
-                "top_k": inf["top_k"], "seed": inf["seed"], "max_tokens": max_tokens, "stream": False}
+                "top_k": inf["top_k"], "seed": inf["seed"], "n_ctx": inf["ctx"], "max_tokens": max_tokens, "stream": False}
         if inf.get("reasoning") == "off":
             body["reasoning_effort"] = "none"
             body["chat_template_kwargs"] = {"enable_thinking": False}
@@ -220,7 +224,7 @@ class OllamaClient(LLMClient):
     def chat(self, messages, json_mode=False, max_tokens=1500, timeout=900):
         body = {"model": self.model, "messages": messages, "stream": False, "keep_alive": self.keep_alive,
                 "options": {"temperature": 0.0, "top_p": 1.0, "top_k": 1, "seed": 1,
-                            "num_ctx": self.num_ctx, "num_predict": max_tokens}}
+                            "num_ctx": self.num_ctx, "num_predict": max_tokens, "reasoning": "off"}}
         if json_mode:
             body["format"] = "json"
         out = _post_json(self.base + "/api/chat", body, {}, timeout)
@@ -442,12 +446,18 @@ def start_llamacpp(cfg_llama: dict, models_dir: Path, app_dir: Path, log_dir: Pa
 
 # ---------- model download with SHA-256 ----------
 
-def sha256_file(path: Path, progress=None, chunk: int = 8 * 2**20) -> str:
+def _download_cancelled(cancel) -> bool:
+    return bool(cancel is not None and cancel.is_set())
+
+
+def sha256_file(path: Path, progress=None, chunk: int = 8 * 2**20, cancel=None) -> str:
     h = hashlib.sha256()
     total = path.stat().st_size
     done = 0
     with open(path, "rb") as f:
         while True:
+            if _download_cancelled(cancel):
+                raise DownloadCancelled("The helper download was stopped.")
             b = f.read(chunk)
             if not b:
                 break
@@ -458,7 +468,7 @@ def sha256_file(path: Path, progress=None, chunk: int = 8 * 2**20) -> str:
     return h.hexdigest()
 
 
-def verify_model(path: Path, expected_sha: str, expected_size: int | None, progress=None) -> bool:
+def verify_model(path: Path, expected_sha: str, expected_size: int | None, progress=None, cancel=None) -> bool:
     """True only if the file matches the pinned SHA-256. Caches a positive result keyed to size+mtime."""
     if not path.is_file():
         return False
@@ -469,13 +479,13 @@ def verify_model(path: Path, expected_sha: str, expected_size: int | None, progr
     stamp = f"{expected_sha} {st.st_size} {st.st_mtime_ns}"
     if marker.is_file() and marker.read_text().strip() == stamp:
         return True
-    if sha256_file(path, progress).lower() != expected_sha.lower():
+    if sha256_file(path, progress, cancel=cancel).lower() != expected_sha.lower():
         return False
     marker.write_text(stamp)
     return True
 
 
-def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib.request.urlopen, free_bytes=None) -> Path:
+def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib.request.urlopen, free_bytes=None, cancel=None) -> Path:
     """Download (resumable) to <file>.part, verify SHA-256 against the PINNED value, then rename. Refuses unpinned downloads."""
     sha = (model_cfg.get("sha256") or "").lower()
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
@@ -486,7 +496,9 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
     models_dir.mkdir(parents=True, exist_ok=True)
     dest = models_dir / model_cfg["file"]
     size = model_cfg.get("size_bytes")
-    if verify_model(dest, sha, size, progress):
+    if _download_cancelled(cancel):
+        raise DownloadCancelled("The helper download was stopped.")
+    if verify_model(dest, sha, size, progress, cancel=cancel):
         return dest
     part = dest.with_suffix(dest.suffix + ".part")
     have = part.stat().st_size if part.exists() else 0
@@ -527,6 +539,13 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
         with open(part, mode) as f:
             got = have
             while True:
+                if _download_cancelled(cancel):
+                    try:
+                        import diaglog
+                        diaglog.log("INFO", "model_download_cancelled")
+                    except Exception:
+                        pass
+                    raise DownloadCancelled("The helper download was stopped.")
                 b = r.read(4 * 2**20)
                 if not b:
                     break
@@ -534,7 +553,7 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
                 got += len(b)
                 if progress:
                     progress("downloading", got, total)
-    if sha256_file(part, progress).lower() != sha:
+    if sha256_file(part, progress, cancel=cancel).lower() != sha:
         bad = part.with_suffix(".bad")
         part.replace(bad)
         try:
@@ -546,7 +565,7 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
     if size and part.stat().st_size != size:
         raise LLMError("Downloaded size does not match the pinned size.")
     part.replace(dest)
-    verify_model(dest, sha, size)
+    verify_model(dest, sha, size, cancel=cancel)
     return dest
 
 
@@ -720,8 +739,28 @@ class LLMManager:
                             pass
                 if e is None:
                     self.state, self.message = "needs_setup", "Download the AI helper on the setup card"
+                    try:
+                        planned = self.plan()
+                        pick = ((planned.get("selection") or {}).get("pick") or {})
+                        inf = pinned_inference(next((m for m in self.manifest["models"] if m["id"] == pick.get("id")), None), self.manifest)
+                        summary = inference_summary(pick.get("id"), inf)
+                        import diaglog
+                        import errors as errmod
+                        diaglog.log("INFO", "model_runtime", model_id=pick.get("id"), settings=summary, phase="startup")
+                        errmod.set_runtime_info(summary)
+                    except Exception:
+                        pass
                 elif not (self._models_dir() / e["file"]).is_file():
                     self.state, self.message = "model_missing", "The helper file is not downloaded yet"
+                    try:
+                        inf = pinned_inference(e, self.manifest)
+                        summary = inference_summary(e["id"], inf)
+                        import diaglog
+                        import errors as errmod
+                        diaglog.log("INFO", "model_runtime", model_id=e["id"], settings=summary, phase="startup")
+                        errmod.set_runtime_info(summary)
+                    except Exception:
+                        pass
                 else:
                     self.start()
         except Exception as ex:
@@ -738,7 +777,7 @@ class LLMManager:
             return None
         return {"file": e["file"], "size_gb": round(e["file_size_bytes"] / 1e9, 1), "host": urllib.parse.urlparse(e["url"]).hostname, "sha256": e["sha256"], "url": e["url"]}
 
-    def download(self, progress=None) -> None:
+    def download(self, progress=None, cancel=None) -> None:
         e = self.entry()
         if e is None:
             try:
@@ -748,7 +787,7 @@ class LLMManager:
                 pass
             raise LLMError("No model chosen.")
         dest = self._models_dir() / e["file"]
-        if dest.is_file() and verify_model(dest, e["sha256"], e["file_size_bytes"], progress):
+        if dest.is_file() and verify_model(dest, e["sha256"], e["file_size_bytes"], progress, cancel=cancel):
             try:
                 import diaglog
                 diaglog.log("INFO", "model_download_skipped_reuse", model_id=e["id"], file=e["file"])
@@ -756,7 +795,7 @@ class LLMManager:
                 pass
             return
         try:
-            ensure_model({"url": e["url"], "file": e["file"], "sha256": e["sha256"], "size_bytes": e["file_size_bytes"]}, self._models_dir(), progress)
+            ensure_model({"url": e["url"], "file": e["file"], "sha256": e["sha256"], "size_bytes": e["file_size_bytes"]}, self._models_dir(), progress, cancel=cancel)
         except Exception as ex:
             try:
                 import diaglog
@@ -794,7 +833,7 @@ class LLMManager:
             try:
                 import diaglog
                 import errors as errmod
-                diaglog.log("INFO", "model_runtime", model_id=e["id"], settings=summary)
+                diaglog.log("INFO", "model_runtime", model_id=e["id"], settings=summary, phase="startup")
                 errmod.set_runtime_info(summary)
             except Exception:
                 pass

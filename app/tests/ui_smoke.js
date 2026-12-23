@@ -121,6 +121,8 @@ const finding = (extra = {}) => ({ id: "f1", severity: "high", title: "Telnet is
   const defaultSetup = setup.replace(txt(tech) || "", "");
   assert(/We picked the best AI helper for this computer/.test(defaultSetup) && /about 18 GB/.test(defaultSetup) && /typical home connection/.test(defaultSetup), "plain helper setup summary: " + defaultSetup);
   assert(btn(ids.modelcard, "Download the AI helper"), "primary download button");
+  assert(/You can stop the download at any time/.test(defaultSetup), "download card says it can be stopped");
+  assert(!/Nothing is downloaded until you click Approve/.test(defaultSetup), "download button is the approval");
   assert(!/IQ4_NL|IQ4|Q4_|Q5_|Q6_|Q8_|UD-|K_M|K_XL|GGUF|partial offload|MoE|GiB|VRAM|Or override|GPU:|system RAM|full-GPU/i.test(defaultSetup), "default helper setup still shows jargon: " + defaultSetup);
   assert(!/17\.6 GB helper/.test(defaultSetup), "default view must not list helper options: " + defaultSetup);
   assert(tech && !tech.attrs.open && tech.attrs.open !== "", "technical details closed by default");

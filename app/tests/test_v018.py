@@ -366,23 +366,76 @@ def test_every_curated_entry_has_sha256_url_and_inference():
 
 
 def test_requests_carry_pinned_sampling_settings(monkeypatch):
-    seen = {}
+    seen = []
 
     def fake_post(url, body, headers, timeout):
-        seen.update(body)
+        seen.append(dict(body))
         return {"choices": [{"message": {"content": "OK"}}]}
 
     monkeypatch.setattr(llmmod, "_post_json", fake_post)
-    entry = next(m for m in M["models"] if m["id"] == "helper-8gb")
-    client = llmmod.OpenAICompatClient("http://127.0.0.1:9", inference=entry["inference"])
-    client.chat([{"role": "user", "content": "hi"}])
-    assert seen["temperature"] == 0.0 and seen["top_p"] == 1.0 and seen["top_k"] == 1 and seen["seed"] == 1
-    assert seen["reasoning_effort"] == "none"
-    args = llmmod.LlamaServer("llama-server", "m.gguf", 1, "k", {"inference": entry["inference"]}).build_args("--cpu-moe --reasoning-budget")
-    assert args[args.index("--temp") + 1] == "0.0"
-    assert args[args.index("--seed") + 1] == "1"
-    assert args[args.index("--top-k") + 1] == "1"
-    assert "--reasoning-budget" in args
+    for entry in M["models"]:
+        seen.clear()
+        inf = entry["inference"]
+        client = llmmod.OpenAICompatClient("http://127.0.0.1:9", inference=inf)
+        client.chat([{"role": "user", "content": "hi"}])
+        client.chat([{"role": "user", "content": "again"}], json_mode=True)
+        assert len(seen) == 2
+        for body in seen:
+            assert body["temperature"] == inf["temperature"] == 0.0
+            assert body["top_p"] == inf["top_p"] == 1.0
+            assert body["top_k"] == inf["top_k"] == 1
+            assert body["seed"] == inf["seed"] == 1
+            assert body["n_ctx"] == inf["ctx"]
+            assert body["reasoning_effort"] == "none"
+            assert body["chat_template_kwargs"] == {"enable_thinking": False}
+        args = llmmod.LlamaServer("llama-server", "m.gguf", 1, "k", {"inference": inf, "ctx": inf["ctx"]}).build_args("--cpu-moe --reasoning-budget")
+        assert args[args.index("--temp") + 1] == "0.0"
+        assert args[args.index("--seed") + 1] == "1"
+        assert args[args.index("--top-k") + 1] == "1"
+        assert args[args.index("--top-p") + 1] == "1.0"
+        assert args[args.index("-c") + 1] == str(inf["ctx"])
+        assert "--reasoning-budget" in args
+
+
+def test_startup_logs_pinned_settings_for_each_curated_helper(tmp_path, cfg, monkeypatch):
+    logs = []
+    monkeypatch.setattr(llmmod, "start_llamacpp", lambda *a, **k: llmmod.StubClient(["OK"]))
+    import diaglog
+    monkeypatch.setattr(diaglog, "log", lambda level, event, **kw: logs.append((event, kw)))
+    for entry in M["models"]:
+        logs.clear()
+        cfg_i = json.loads(json.dumps(cfg))
+        cfg_i["backend"] = "llamacpp"
+        models = tmp_path / entry["id"]
+        models.mkdir()
+        cfg_i["llama_cpp"]["model_dir"] = str(models)
+        data = b"tiny-helper"
+        patched = dict(entry, file_size_bytes=len(data), sha256=__import__("hashlib").sha256(data).hexdigest())
+        (models / entry["file"]).write_bytes(data)
+        hw8 = {"gpus": [gpu(8192, 7311)], "best_gpu": gpu(8192, 7311), "ram": {"total_mb": 32768, "available_mb": 20000},
+               "free_disk_bytes": 500 * 10**9, "cpu": {"name": "Test CPU", "logical_count": 8}}
+        mgr = llmmod.LLMManager(cfg_i, APP, tmp_path / ("data-" + entry["id"]), hw=lambda d: hw8)
+        mgr.manifest["models"] = [dict(m, file_size_bytes=len(data), sha256=patched["sha256"]) if m["id"] == entry["id"] else m
+                                  for m in mgr.manifest["models"]]
+        mgr.cfg["smoke_test"] = False
+        mgr.set_choice(patched["id"])
+        runtime = [kw for event, kw in logs if event == "model_runtime"]
+        assert runtime, entry["id"]
+        settings = runtime[-1]["settings"]
+        inf = entry["inference"]
+        assert f"id={patched['id']}" in settings
+        assert "temperature=0.0" in settings and "seed=1" in settings and "top_k=1" in settings
+        assert f"ctx={inf['ctx']}" in settings and "reasoning=off" in settings
+        assert runtime[-1].get("phase") == "startup"
+
+
+def test_download_can_be_cancelled(tmp_path):
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(llmmod.DownloadCancelled):
+        llmmod.ensure_model({"url": "https://huggingface.co/a/b/resolve/main/m.gguf", "file": "m.gguf",
+                             "sha256": "a" * 64, "size_bytes": 10}, tmp_path, cancel=cancel, free_bytes=10**12,
+                            opener=lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not download")))
 
 
 def test_error_report_includes_pinned_helper_settings():

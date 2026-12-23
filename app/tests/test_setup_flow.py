@@ -158,7 +158,7 @@ def srv(tmp_path, cfg):
     m = llmmod.LLMManager(cfg, APP, tmp_path, hw=lambda d: HW8)
     m.init()
     downloads = []
-    m.download = lambda progress=None: downloads.append(1)
+    m.download = lambda progress=None, cancel=None: downloads.append(1)
     b = be.Backend(cfg, tmp_path, m, APP, scanner=Exec(), subnets=CAND, arp_text="", local_ips=["192.168.1.20"])
     server = be.make_server(b, TOKEN, APP / "ui")
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -179,17 +179,16 @@ def test_setup_plan_endpoint(srv):
     assert j["selection"]["download_label"] == "17.6 GB download"
 
 
-def test_accept_creates_pending_download_card_and_downloads_nothing_until_approve(srv):
+def test_download_button_is_the_approval_and_starts_the_download(srv):
     b, s, downloads = srv
     st, _, out = call(s, "POST", "/api/setup/accept", {"model_id": "helper-8gb"}, H)
     j = json.loads(out)
-    assert st == 200 and j["proposal"]["action"] == "download_model" and "17.6 GB" in j["proposal"]["plain"]
-    assert "huggingface.co" not in j["proposal"]["plain"] and "fingerprint" not in j["proposal"]["plain"]
-    time.sleep(0.2)
-    assert downloads == []                                   # nothing happened without the click
-    b.approve(j["proposal"]["id"])
+    assert st == 200 and j["started"] is True and j["proposal"] is None
     wait_job(b)
     assert downloads == [1]
+    events = [json.loads(line)["event"] for line in (b.data_dir / "pre-run-ledger.jsonl").read_text().splitlines()]
+    assert "proposal_created" in events and "proposal_approved" in events
+    assert not any(p.status == "pending" and p.action == "download_model" for p in b.proposals.values())
 
 
 def test_practice_mode_is_a_stub_and_downloads_nothing(srv):

@@ -74,8 +74,8 @@ A real helper is optional, and it is a large download. Home Castle does not incl
 If you already have that program and you want to try a real helper after practice mode works:
 
 1. Close Home Castle and open it again.
-2. Click **Download the AI helper** on the recommendation. That only saves the choice.
-3. An Approve card appears with the download size. Press **Decline** if you do not want a large download today. Press **Approve** only if you have the time and the storage space.
+2. Click **Download the AI helper** on the recommendation. That click is the approval for the download.
+3. A Cancel download button stays visible while it downloads. Press it if you do not want a large download today.
 4. On some computers the helper will say it may run a little slower. Write down the exact sentence. You can come back to practice mode without deleting anything.
 
 ## 5. Confirm your home network
