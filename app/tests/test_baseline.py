@@ -41,7 +41,7 @@ def test_lan_events_and_sleep_grace():
 
 
 def test_compare_without_baseline_is_plain():
-    snap = basemod.snapshot(checks=[], inventory={"devices": []}, machine={}, app_version="0.1.9", now="t")
+    snap = basemod.snapshot(checks=[], inventory={"devices": []}, machine={}, app_version="0.2.0", now="t")
     out = basemod.compare(snap, None, now=1.0)
     assert out["has_baseline"] is False
     assert "snapshot" in out["plain"].lower() or "watch" in out["plain"].lower()

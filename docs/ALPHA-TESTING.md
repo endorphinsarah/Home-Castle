@@ -8,7 +8,7 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## Your try-out, in order
 
-1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.9/HomeCastle-Setup-0.1.9.exe)
+1. 📦 [Download and install Home Castle](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.2.0/HomeCastle-Setup-0.2.0.exe)
 2. 🖱️ Double-click Home Castle
 3. 📖 Read the welcome card and click **Got it**
 4. 💻 Glance at the helper setup card
@@ -27,11 +27,11 @@ You do not need to install extra programs to try the path. Use **Practice offlin
 
 ## 1. Download and install Home Castle
 
-1. Download [HomeCastle-Setup-0.1.9.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.9/HomeCastle-Setup-0.1.9.exe).
+1. Download [HomeCastle-Setup-0.2.0.exe](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.2.0/HomeCastle-Setup-0.2.0.exe).
 2. Double-click the file to install Home Castle. Setup installs with no extra wizard clicks and then opens Home Castle.
 3. If Windows shows a blue warning, click **More info**, then **Run anyway**. This early test build is not signed yet.
 
-If you would rather not install, download the portable zip [HomeCastle-0.1.9-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.1.9/HomeCastle-0.1.9-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
+If you would rather not install, download the portable zip [HomeCastle-0.2.0-win64.zip](https://github.com/endorphinsarah/Home-Castle/releases/download/v0.2.0/HomeCastle-0.2.0-win64.zip), unzip it, and stop when you see a folder named `HomeCastle` with `HomeCastle.exe` inside. Leave that folder as it is. The program needs the files beside it.
 
 You can also open the [releases page](https://github.com/endorphinsarah/Home-Castle/releases) and pick the same files there.
 
