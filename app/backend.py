@@ -44,6 +44,9 @@ import report as reportmod
 import scanner as scanmod
 import settings as settmod
 import winproc
+import harden as hardenmod
+import hoststate as hostmod
+from restore import RestoreGuard
 from errors import PolicyError
 from scope import ScopeError, parse_locked_network, require_targets
 
@@ -79,9 +82,14 @@ ALLOWED_ACTIONS: dict[str, ActionSpec] = {
     "verify_check": ActionSpec("verify_check", "Re-check one item on one device", 1, ("inventory_ports",), "scan", False),
     "schedule_reminder": ActionSpec("schedule_reminder", "Create a look-around reminder", 0, (), "setup", False),
     "remove_reminder": ActionSpec("remove_reminder", "Remove the look-around reminder", 0, (), "setup", False),
+    "host_audit": ActionSpec("host_audit", "Check this computer's safety settings", 4, (), "audit", False),
+    "apply_hardening": ActionSpec("apply_hardening", "Strengthen the approved settings", 4, (), "change", False),
+    "undo_hardening": ActionSpec("undo_hardening", "Undo Home Castle's last setting changes", 4, (), "change", False),
+    "save_baseline": ActionSpec("save_baseline", "Save this check as the watch snapshot", 6, (), "change", False),
 }
-ON_DEMAND = {"verify_check", "schedule_reminder", "remove_reminder"}
-ALLOWED_ARGS = {"verify_check": {"finding_id"}, "schedule_reminder": {"every_days", "time"}}
+ON_DEMAND = {"verify_check", "schedule_reminder", "remove_reminder", "host_audit", "apply_hardening", "undo_hardening", "save_baseline"}
+ALLOWED_ARGS = {"verify_check": {"finding_id"}, "schedule_reminder": {"every_days", "time"},
+                "apply_hardening": {"check_ids"}}
 # Known future actions. Recognized only so the refusal message is clear. They can never run in this PoC.
 FUTURE_ACTIONS = {"upnp_list", "wan_exposure_check", "default_creds_review", "wps_check", "remote_admin_check", "firmware_check",
                   "segmentation_plan", "config_audit", "verify", "differential"}
@@ -331,7 +339,8 @@ class Proposal:
 class Backend:
     def __init__(self, cfg: dict, data_dir: Path, llm_mgr, app_dir: Path, nmap_path: str | None = None, npcap: bool | None = None,
                  executor=None, subnets: list[dict] | None = None, arp_text=None, local_ips: list[str] | None = None,
-                 clock=time.time, gpu=None, ssid_fn=None, vpn_fn=None, setup_runner=None, scanner=None):
+                 clock=time.time, gpu=None, ssid_fn=None, vpn_fn=None, setup_runner=None, scanner=None,
+                 host_store=None, restore_guard=None):
         self.cfg = cfg
         self.data_dir = Path(data_dir)
         self.runs_dir = self.data_dir / "runs"
@@ -376,6 +385,10 @@ class Backend:
         self._locked_ident: dict | None = None
         self._net_cache: dict = {}
         self._net_cache_lock = threading.RLock()
+        self.host_store = host_store if host_store is not None else hostmod.default_store()
+        self.restore_guard = restore_guard if restore_guard is not None else RestoreGuard(self.data_dir, self.clock)
+        self.harden = hardenmod.HardeningSession(self.app_dir, self.data_dir, self.host_store, self.clock,
+                                                 restore=self.restore_guard)
         self._apply_settings()
 
     # ----- helpers -----
@@ -616,6 +629,19 @@ class Backend:
                     "It never looks around by itself. You can remove it anytime.")
         if action == "remove_reminder":
             return "Remove the look-around reminder from Windows."
+        if action == "host_audit":
+            return ("Look at this computer's safety settings and the home-network doors already found. "
+                    "It only looks. It changes nothing.")
+        if action == "apply_hardening":
+            plan = kw.get("plan") or {}
+            lines = [item.get("plain") or item.get("title") for item in (plan.get("items") or [])]
+            body = " ".join(lines) if lines else "No settings are waiting to change."
+            return "Here is exactly what would change on this computer. Nothing is changed until you Approve."
+        if action == "undo_hardening":
+            return ("Put back only the settings Home Castle changed. If a setting was changed later by someone else, "
+                    "Undo will leave that one alone and tell you.")
+        if action == "save_baseline":
+            return "Save this check as the watch snapshot. Later visits can show what changed. Nothing on any device is changed."
         return ""
 
     def _exe_cmd(self) -> tuple[str, str]:
@@ -645,11 +671,14 @@ class Backend:
             self._assert_same_network()
         elif "cidr" in args:
             raise PolicyError("That action does not use a home network.")
-        if action in self.done:
+        if action in self.done and action not in ON_DEMAND:
             raise PolicyError(f"'{action}' already ran in this session.")
         missing = [r for r in spec.requires if r not in self.done]
         if missing:
             raise PolicyError(f"Out of order: '{action}' needs {missing[0]} first.")
+        if action in ("apply_hardening", "undo_hardening", "save_baseline", "host_audit"):
+            if self.locked_net is None:
+                raise PolicyError("Confirm your home network first with the button on the right.")
         finding = None
         if action == "verify_check":
             finding = next((f for f in self.findings if f["id"] == args.get("finding_id")), None)
@@ -689,6 +718,32 @@ class Backend:
             display = f"Re-check one door on {who}"
             plain = self._plain(action, ip=finding["device_ip"], port=finding["port"], name=who)
             meta = {"finding_id": finding["id"], "title": finding["title"]}
+        elif action == "host_audit":
+            display = "Check this computer's safety settings"
+            plain = self._plain(action)
+            targets = ["this computer"]
+        elif action == "apply_hardening":
+            cat_plan = self.harden.current_plan()
+            wanted = args.get("check_ids")
+            if wanted is not None:
+                if not isinstance(wanted, list) or not all(isinstance(x, str) for x in wanted):
+                    raise PolicyError("The change list is not valid.")
+                items = [i for i in cat_plan.get("items") or [] if i["id"] in set(wanted)]
+                cat_plan = {**cat_plan, "items": items, "count": len(items)}
+            if not cat_plan.get("items"):
+                raise PolicyError("There is nothing waiting to change.")
+            display = "Strengthen the approved settings"
+            plain = self._plain(action, plan=cat_plan)
+            targets = [i["title"] for i in cat_plan["items"]]
+            meta = {"check_ids": [i["id"] for i in cat_plan["items"]], "plan": cat_plan}
+        elif action == "undo_hardening":
+            display = "Undo Home Castle's last setting changes"
+            plain = self._plain(action)
+            targets = ["this computer"]
+        elif action == "save_baseline":
+            display = "Save this check as the watch snapshot"
+            plain = self._plain(action)
+            targets = ["this computer"]
         elif action == "download_model":
             info = self.llm_mgr.download_info()
             if not info:
@@ -794,6 +849,11 @@ class Backend:
                 self._assert_no_vpn(fresh=True)
                 self._assert_same_network()
                 check_scan_plan(p.plan, self.locked_net, p.action, self.discovered)
+            elif spec.kind in ("audit", "change"):
+                if self.locked_net is None:
+                    raise PolicyError("Confirm your home network first.")
+                self._assert_no_vpn(fresh=True)
+                self._assert_same_network()
             elif p.action in ("schedule_reminder", "remove_reminder"):
                 remmod.check_argv(p.argv, self.data_dir)
             if elevated and not p.elevation_available:
@@ -807,6 +867,8 @@ class Backend:
                     self._start_job("Downloading the AI helper", lambda: self._do_download(p), cancellable=True)
                 else:
                     self._start_job(spec.title, lambda: self._do_reminder(p))
+            elif spec.kind in ("audit", "change"):
+                self._start_job(spec.title, lambda: self._do_hardening(p))
             else:
                 self._start_job(spec.title, lambda: self._do_scan(p, bool(elevated)), estimate=self._estimate(p), cancellable=True, elevated=bool(elevated))
             return p.view(self.clock())
@@ -944,6 +1006,31 @@ class Backend:
             p.status = "done"
         self._after_scan(p.action)
 
+    def _do_hardening(self, p: Proposal) -> None:
+        try:
+            if p.action == "host_audit":
+                self.harden.run_audit(self.inventory)
+            elif p.action == "apply_hardening":
+                self.harden.apply_approved(p.meta.get("check_ids"))
+            elif p.action == "undo_hardening":
+                self.harden.undo_last()
+            elif p.action == "save_baseline":
+                now = dt.datetime.now().astimezone().isoformat()
+                if self.harden.last_audit is None:
+                    self.harden.run_audit(self.inventory)
+                self.harden.save_watch_snapshot(self.inventory, now)
+            else:
+                raise PolicyError("Refusing: unknown change step.")
+        except PolicyError:
+            p.status = "error"
+            raise
+        except Exception as e:
+            p.status = "error"
+            raise PolicyError("That step did not finish. Nothing further was changed.") from e
+        with self.lock:
+            p.status = "done"
+        self._ledger("hardening_finished", action=p.action)
+
     def _arp_rows(self) -> list[dict]:
         text = self._arp_text if self._arp_text is not None else netinfo.read_arp_text()
         if self.run_dir:
@@ -1033,6 +1120,14 @@ class Backend:
             self.new_keys |= new_keys
             self.findings = findmod.derive_findings(cur, self.verifications)
         (self.run_dir / "findings.json").write_text(json.dumps(self.findings, indent=2), encoding="utf-8")
+        try:
+            audit = self.harden.run_audit(cur)
+            (self.run_dir / "hardening-audit.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
+            now_iso = dt.datetime.now().astimezone().isoformat()
+            watch = self.harden.compare_watch(cur, now_iso, self.clock())
+            (self.run_dir / "stage6-diff.json").write_text(json.dumps(watch, indent=2), encoding="utf-8")
+        except Exception as e:
+            diaglog.exception("hardening_audit_failed", e)
         builtin = inv.plain_summary(cur, d, limited=False)
         wrote_model = False
         client = self.llm_mgr.client
@@ -1374,6 +1469,38 @@ class Backend:
         with self.lock:
             return self._make_proposal("verify_check", {"finding_id": fid}, "user").view(self.clock())
 
+    def _hardening_view(self) -> dict:
+        now_iso = dt.datetime.now().astimezone().isoformat()
+        try:
+            return self.harden.view(self.inventory, now_iso, self.clock())
+        except Exception as e:
+            diaglog.exception("hardening_view_failed", e)
+            return {"integrity_ok": False, "posture": {"plain": "Not checked yet", "label": "Not checked yet"},
+                    "plan": {"items": [], "count": 0, "plain": "Nothing to change."},
+                    "watch": {"has_baseline": False, "plain": "Not checked yet",
+                              "checks": {"new_failures": [], "resolved": [], "regressions": [], "stable": []},
+                              "devices": {"events": [], "sleeping": []}},
+                    "fail_count": 0}
+
+    def harden_audit_propose(self) -> dict:
+        with self.lock:
+            return self._make_proposal("host_audit", {}, "user").view(self.clock())
+
+    def harden_apply_propose(self, check_ids=None) -> dict:
+        args = {} if check_ids is None else {"check_ids": check_ids}
+        with self.lock:
+            if self.harden.last_audit is None:
+                self.harden.run_audit(self.inventory)
+            return self._make_proposal("apply_hardening", args, "user").view(self.clock())
+
+    def harden_undo_propose(self) -> dict:
+        with self.lock:
+            return self._make_proposal("undo_hardening", {}, "user").view(self.clock())
+
+    def baseline_save_propose(self) -> dict:
+        with self.lock:
+            return self._make_proposal("save_baseline", {}, "user").view(self.clock())
+
     def reminder_propose(self, every_days=None, time=None) -> dict:
         args = {k: v for k, v in (("every_days", every_days), ("time", time)) if v is not None}
         with self.lock:
@@ -1465,7 +1592,8 @@ class Backend:
                         "needs_choice": self.llm_mgr.state in ("needs_setup", "model_missing"),
                         "label": {"ready": "Ready", "starting": "Starting", "unloaded": "Asleep", "needs_setup": "Download the helper",
                                   "model_missing": "Not downloaded yet", "error": "Needs attention"}.get(self.llm_mgr.state, "Unknown")},
-                "status": self.status(), "settings": self.settings.view(), "chips": self._chips(), "starter_chips": chipsmod.STARTER, "device_types": [{"id": t, "label": devmod.TYPE_LABELS[t], "icon": devmod.ICONS[t]} for t in devmod.TYPES]}
+                "status": self.status(), "settings": self.settings.view(), "chips": self._chips(), "starter_chips": chipsmod.STARTER, "device_types": [{"id": t, "label": devmod.TYPE_LABELS[t], "icon": devmod.ICONS[t]} for t in devmod.TYPES],
+                "hardening": self._hardening_view()}
 
 
 # ---------- local HTTP API ----------
@@ -1675,6 +1803,15 @@ def make_server(backend: Backend, token: str, ui_dir: Path, port: int = 0) -> Th
                         return self._json(200, {"proposal": b.reminder_remove()})
                     if path == "/api/collect":
                         return self._json(200, {"path": b.collect(bool(body.get("redact", False)))})
+                    if path == "/api/harden/audit":
+                        return self._json(200, {"proposal": b.harden_audit_propose()})
+                    if path == "/api/harden/apply":
+                        ids = body.get("check_ids")
+                        return self._json(200, {"proposal": b.harden_apply_propose(ids)})
+                    if path == "/api/harden/undo":
+                        return self._json(200, {"proposal": b.harden_undo_propose()})
+                    if path == "/api/baseline/save":
+                        return self._json(200, {"proposal": b.baseline_save_propose()})
                     diaglog.log("WARN", "http_404", method="POST", path=path)
                     return self._json(404, {"error": "not found"})
                 except PolicyError as e:

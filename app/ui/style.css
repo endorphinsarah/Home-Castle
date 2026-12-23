@@ -72,4 +72,11 @@ details.tech { margin-top:8px; border-top:1px dashed var(--line); padding-top:4p
 .aud { padding:3px 0; border-bottom:1px solid var(--line); font-size:.85rem; } .aud.refused { color:var(--bad); } .aud.you { color:var(--txt); }
 .chk { padding:4px 0; border-bottom:1px solid var(--line); }
 #logfoot { padding:4px 16px 8px; font-size:.75rem; color:var(--mut); }
+@media (max-width: 800px) {
+  html, body { max-width:100%; overflow-x:hidden; }
+  body { height:auto; min-height:100vh; }
+  header, #stages, #progressline, #stagebar, main, #left, #right, #composer { max-width:100%; }
+  main { grid-template-columns: 1fr; }
+  #left { min-height: 42vh; border-right: 0; border-bottom: 1px solid var(--line); }
+}
 .hidden, .overlay.hidden { display:none !important; }

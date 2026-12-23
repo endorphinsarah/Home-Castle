@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "algorithm": "sha256",
+  "files": {
+    "rules.json": "c24eff24dbfe8ee6407d3c1a80b3fa96cb6330ec91147c9e5f56d5cfd49e995f",
+    "windows-defaults.json": "03a8b2dafdea64be9e49a10bcd08c1ac7859ec8985c4bd5b5fcf099e9a32350f"
+  }
+}

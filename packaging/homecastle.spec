@@ -19,6 +19,7 @@ datas = [
     (str(APP / "models_manifest.json"), "."),
     (str(APP / "prompts"), "prompts"),
     (str(APP / "schemas"), "schemas"),
+    (str(APP / "catalog"), "catalog"),
 ]
 if VENDOR_LLAMA.is_dir():
     datas.append((str(VENDOR_LLAMA), "llama"))
@@ -52,6 +53,13 @@ hidden = [
     "inventory",
     "llm",
     "backend",
+    "catalog",
+    "hoststate",
+    "undo",
+    "restore",
+    "scoring",
+    "baseline",
+    "harden",
     "scope",
     "clr",
     "pythonnet",

@@ -28,6 +28,12 @@ known-devices.json
 settings.json
 devices.json
 home-network.json
+undo-journal.jsonl
+undo-originals.json
+mutation.lock
+restore-point.json
+stage6-baseline.json
+hardening-evidence.json
 
 # Packaging output
 packaging/build/

@@ -5,7 +5,7 @@ description: Stage 04 of the guided home-network hardening path (Config hardenin
 
 # Stage 04: Config hardening
 
-Status: DESIGN ONLY
+Status: PARTLY IMPLEMENTED (deterministic catalog audit, plan/preview, gated apply, undo journal)
 
 Purpose: Apply settings one at a time: Wi-Fi security, admin access, DNS, logging, host hardening.
 
