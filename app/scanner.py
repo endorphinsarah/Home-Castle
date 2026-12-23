@@ -179,17 +179,22 @@ def sweep_sendarp(ips, *, workers: int = DISCOVERY_WORKERS, cancel=None, progres
 
 
 def reverse_dns(ip: str, timeout: float = DNS_TIMEOUT_S) -> str | None:
+    """Look up a local name without changing the process-wide socket timeout."""
     ip = require_rfc1918_ip(ip)
-    old = socket.getdefaulttimeout()
-    try:
-        socket.setdefaulttimeout(timeout)
-        name, _, _ = socket.gethostbyaddr(ip)
-        name = (name or "").strip().rstrip(".")
-        return name or None
-    except (OSError, socket.herror, socket.gaierror, TimeoutError):
-        return None
-    finally:
-        socket.setdefaulttimeout(old)
+    box: list[str | None] = [None]
+
+    def lookup():
+        try:
+            name, _, _ = socket.gethostbyaddr(ip)
+            name = (name or "").strip().rstrip(".")
+            box[0] = name or None
+        except (OSError, socket.herror, socket.gaierror, TimeoutError):
+            box[0] = None
+
+    worker = threading.Thread(target=lookup, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    return box[0]
 
 
 def _udp_collect(payload: bytes, dest: tuple[str, int], timeout: float, bind_port: int = 0) -> list[tuple[str, bytes]]:
@@ -501,7 +506,11 @@ async def _scan_ports_async(hosts, ports, cancel=None, progress=None, allow_loop
         if _cancelled(cancel):
             raise ScanCancelled()
         async with sem:
+            if _cancelled(cancel):
+                raise ScanCancelled()
             open_ = await tcp_connect(ip, port, allow_loopback=allow_loopback)
+            if _cancelled(cancel):
+                raise ScanCancelled()
             banner = await grab_banner(ip, port, allow_loopback=allow_loopback) if open_ else None
         async with lock:
             done += 1
@@ -514,11 +523,25 @@ async def _scan_ports_async(hosts, ports, cancel=None, progress=None, allow_loop
                     "product": banner,
                 })
 
-    tasks = [one(ip, port) for ip in hosts for port in ports]
+    tasks = [asyncio.create_task(one(ip, port)) for ip in hosts for port in ports]
     try:
-        await asyncio.gather(*tasks)
+        pending = set(tasks)
+        while pending:
+            if _cancelled(cancel):
+                for task in pending:
+                    task.cancel()
+                raise ScanCancelled()
+            done_now, pending = await asyncio.wait(pending, timeout=0.1)
+            for task in done_now:
+                exc = task.exception()
+                if exc:
+                    raise exc
     except ScanCancelled:
+        for task in tasks:
+            task.cancel()
         raise
+    except asyncio.CancelledError:
+        raise ScanCancelled() from None
     out = []
     for ip in hosts:
         out.append({"ip": ip, "mac": None, "vendor": None, "hostname": None, "state": "up",

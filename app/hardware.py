@@ -5,6 +5,8 @@ Win32_VideoController.AdapterRAM is NOT used: it is a 32-bit field and caps at a
 """
 from __future__ import annotations
 
+import os
+import platform
 import re
 import shutil
 import sys
@@ -19,7 +21,10 @@ NVSMI_QUERY = ["--query-gpu=index,name,memory.total,memory.free", "--format=csv,
 
 
 def _num(s: str):
-    m = re.search(r"\d+(?:\.\d+)?", s or "")
+    raw = (s or "").strip()
+    if not raw or re.fullmatch(r"\[?\s*N/?A\s*\]?", raw, re.I):
+        return None
+    m = re.search(r"\d+(?:\.\d+)?", raw)
     return int(float(m.group())) if m else None
 
 
@@ -32,6 +37,11 @@ def parse_nvidia_smi_csv(text: str) -> list[dict]:
             continue                                  # header or junk
         total, free = _num(parts[2]), _num(parts[3])
         if total is None:
+            try:
+                import diaglog
+                diaglog.log("WARN", "gpu_vram_unreadable", gpu=parts[1], total=parts[2], free=parts[3])
+            except Exception:
+                pass
             continue
         gpus.append({"index": int(parts[0]), "name": parts[1], "vram_total_mb": total, "vram_free_mb": free if free is not None else total,
                      "source": "nvidia-smi"})
@@ -137,6 +147,22 @@ def ram_mb() -> dict:
         return {"total_mb": None, "available_mb": None}
 
 
+def cpu_info() -> dict:
+    """CPU name and logical processor count. Read-only."""
+    try:
+        name = (platform.processor() or "").strip() or None
+        if not name:
+            name = (platform.machine() or "").strip() or None
+        return {"name": name, "logical_count": os.cpu_count()}
+    except Exception as e:
+        try:
+            import diaglog
+            diaglog.exception("cpu_read_failed", e)
+        except Exception:
+            pass
+        return {"name": None, "logical_count": None}
+
+
 def free_disk_bytes(path) -> int | None:
     try:
         import os
@@ -176,6 +202,9 @@ def detect(models_dir=".", run=winproc.run, registry=registry_reader, cache_ttl:
         gpus = gpus_from_registry(registry)
         method = "registry" if gpus else method
     best = _best_gpu(gpus)
+    ram = ram_mb()
+    disk = free_disk_bytes(models_dir)
+    cpu = cpu_info()
     try:
         import diaglog
         for g in gpus:
@@ -184,12 +213,17 @@ def detect(models_dir=".", run=winproc.run, registry=registry_reader, cache_ttl:
                         source=g.get("source"))
         diaglog.log("INFO", "hardware_detect", method=method or "none", gpu_count=len(gpus),
                     gpu=(best or {}).get("name"), vram_total_mb=(best or {}).get("vram_total_mb"),
-                    ram_mb=ram_mb().get("total_mb"), free_disk_bytes=free_disk_bytes(models_dir))
+                    ram_mb=ram.get("total_mb"), ram_available_mb=ram.get("available_mb"),
+                    free_disk_bytes=disk, cpu=cpu.get("name"), cpu_logical=cpu.get("logical_count"))
         if not gpus:
             diaglog.log("WARN", "gpu_not_detected", detail="nvidia-smi and registry returned no GPU")
+        if ram.get("total_mb") is None:
+            diaglog.log("ERROR", "hardware_detect_failed", detail="RAM could not be read")
+        if disk is None:
+            diaglog.log("ERROR", "hardware_detect_failed", detail="free disk could not be read")
     except Exception:
         pass
-    out = {"gpus": gpus, "best_gpu": best, "ram": ram_mb(), "free_disk_bytes": free_disk_bytes(models_dir)}
+    out = {"gpus": gpus, "best_gpu": best, "ram": ram, "free_disk_bytes": disk, "cpu": cpu}
     if use_cache:
         _DETECT_CACHE.update(t=time.monotonic(), key=cache_key, value=out)
     return out

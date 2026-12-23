@@ -92,20 +92,25 @@ def test_fresh_install_needs_setup_and_plan_recommends_for_8gb(mgr):
     mgr.init()
     assert mgr.state == "needs_setup" and mgr.download_info() is None
     p = mgr.plan()
-    assert p["selection"]["pick"]["id"] == "inkling-cyber-iq4-nl" and p["selection"]["mode"] == "partial_offload"
+    assert p["selection"]["pick"]["id"] == "helper-8gb" and p["selection"]["mode"] == "partial_offload"
     assert p["selection"]["reason"] == "Your computer can run your helper, though it will run a little slower than usual right now."
     assert p["selection"]["download_label"] == "17.6 GB download"
     assert "MoE" not in p["selection"]["reason"] and "GiB" not in p["selection"]["reason"]
-    assert p["hardware"]["best_gpu"]["name"] == "RTX 3070 Ti" and len(p["all_models"]) == 10
+    assert p["hardware"]["best_gpu"]["name"] == "RTX 3070 Ti" and len(p["all_models"]) == 4
     assert p["selection"]["debug"]["quant"] == "IQ4_NL"
+    assert p["plain"]["headline"] == "We picked the best AI helper for this computer."
+    assert p["plain"]["button"] == "Download the AI helper"
+    blob = " ".join(str(p["plain"].get(k) or "") for k in ("headline", "speed", "hint", "size", "time", "button")).lower()
+    for word in ("iq4", "q4_", "q8", "gguf", "vram", "moe", "gib", "quant"):
+        assert word not in blob
 
 
 def test_choice_persists_and_missing_file_offers_gated_download(mgr, tmp_path):
-    mgr.set_choice("inkling-cyber-gsq-rco-iq3-s")
+    mgr.set_choice("helper-low")
     assert mgr.state == "model_missing"
     info = mgr.download_info()
     assert info["file"].endswith(".gguf") and info["host"] == "huggingface.co" and len(info["sha256"]) == 64
-    assert json.loads((tmp_path / "model-choice.json").read_text())["model_id"] == "inkling-cyber-gsq-rco-iq3-s"
+    assert json.loads((tmp_path / "model-choice.json").read_text())["model_id"] == "helper-low"
     with pytest.raises(llmmod.LLMError):
         mgr.set_choice("not-a-model")
 
@@ -123,7 +128,7 @@ def test_smoke_test_reports_without_changing_state(mgr):
 
 
 def test_start_runs_smoke_hook_after_verified_load(mgr, tmp_path, monkeypatch):
-    e = next(m for m in mgr.manifest["models"] if m["id"] == "inkling-cyber-gsq-rco-iq3-s")
+    e = next(m for m in mgr.manifest["models"] if m["id"] == "helper-low")
     data = b"tiny"
     e = dict(e, file_size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
     mgr.manifest["models"] = [e]
@@ -169,14 +174,14 @@ def test_setup_plan_endpoint(srv):
     _, s, _ = srv
     st, _, out = call(s, "POST", "/api/setup/plan", {}, H)
     j = json.loads(out)
-    assert st == 200 and j["selection"]["pick"]["id"] == "inkling-cyber-iq4-nl"
+    assert st == 200 and j["selection"]["pick"]["id"] == "helper-8gb"
     assert j["selection"]["reason"].startswith("Your computer can run your helper")
     assert j["selection"]["download_label"] == "17.6 GB download"
 
 
 def test_accept_creates_pending_download_card_and_downloads_nothing_until_approve(srv):
     b, s, downloads = srv
-    st, _, out = call(s, "POST", "/api/setup/accept", {"model_id": "inkling-cyber-iq4-nl"}, H)
+    st, _, out = call(s, "POST", "/api/setup/accept", {"model_id": "helper-8gb"}, H)
     j = json.loads(out)
     assert st == 200 and j["proposal"]["action"] == "download_model" and "17.6 GB" in j["proposal"]["plain"]
     assert "huggingface.co" not in j["proposal"]["plain"] and "fingerprint" not in j["proposal"]["plain"]

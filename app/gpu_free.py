@@ -89,8 +89,10 @@ def friendly_app_name(name: str | None, exe: str | None = None) -> str:
     return base[:1].upper() + base[1:] if base else "App"
 
 
-def is_denied(pid: int, name: str | None, exe: str | None, own: set[int], username: str | None = None) -> tuple[bool, str]:
+def is_denied(pid: int, name: str | None, exe: str | None, own: set[int] | None, username: str | None = None) -> tuple[bool, str]:
     """Single choke point. True means: never list, never close."""
+    if own is None:
+        return True, "this app could not confirm which programs belong to it"
     if pid in own or pid <= 4:
         return True, "this app or a core system process"
     n = (name or "").strip().lower()
@@ -107,17 +109,33 @@ def is_denied(pid: int, name: str | None, exe: str | None, own: set[int], userna
     return False, ""
 
 
-def own_pids() -> set[int]:
-    """This process, its parents up to the root, and all descendants (llama-server, WebView2...)."""
+def psutil_available() -> bool:
+    try:
+        import psutil  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def own_pids() -> set[int] | None:
+    """This process, its parents up to the root, and all descendants (llama-server, WebView2...).
+
+    None means the process tree could not be read. Callers must treat that as deny.
+    """
     s = {os.getpid(), os.getppid()}
     try:
         import psutil
         me = psutil.Process()
         s |= {c.pid for c in me.children(recursive=True)}
         s |= {p.pid for p in me.parents()}
-    except Exception:
-        pass
-    return s
+        return s
+    except Exception as e:
+        try:
+            import diaglog
+            diaglog.exception("own_pids_failed", e)
+        except Exception:
+            pass
+        return None
 
 
 # ---------- data sources (injectable for tests) ----------
@@ -167,31 +185,65 @@ def list_processes() -> list[dict]:
     try:
         import psutil
         rows = []
-        for p in psutil.process_iter(["pid", "name", "exe", "username"]):
+        for p in psutil.process_iter(["pid", "name", "exe", "username", "create_time"]):
             i = p.info
-            rows.append({"pid": i["pid"], "name": i.get("name"), "exe": i.get("exe"), "username": i.get("username")})
+            rows.append({"pid": i["pid"], "name": i.get("name"), "exe": i.get("exe"), "username": i.get("username"),
+                         "create_time": i.get("create_time")})
         return rows
     except ImportError:
         pass
     if IS_WIN:
         try:
             out = winproc.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=20, shell=False).stdout
-            return [{"pid": int(r[1]), "name": r[0], "exe": None, "username": None} for r in csv.reader(io.StringIO(out)) if len(r) > 1 and r[1].isdigit()]
+            return [{"pid": int(r[1]), "name": r[0], "exe": None, "username": None, "create_time": None} for r in csv.reader(io.StringIO(out)) if len(r) > 1 and r[1].isdigit()]
         except Exception:
             return []
     return []
 
 
+def _win_pid_alive(pid: int) -> bool:
+    """Safe Windows liveness check. Never uses os.kill(pid, 0), which terminates the process."""
+    import ctypes
+    from ctypes import wintypes
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    STILL_ACTIVE = 259
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not handle:
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return int(code.value) == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def pid_alive(pid: int) -> bool:
     try:
         import psutil
-        return psutil.pid_exists(pid)
+        return bool(psutil.pid_exists(pid))
     except ImportError:
+        pass
+    except Exception:
+        return False
+    if IS_WIN:
         try:
-            os.kill(pid, 0)
-            return True
-        except OSError:
+            return _win_pid_alive(pid)
+        except Exception:
             return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
 
 
 def post_wm_close(pid: int) -> int:
@@ -259,7 +311,7 @@ class GpuFree:
         exe = info.get("exe") or (gpu or {}).get("exe")
         return {"pid": pid, "name": info.get("name"), "label": friendly_app_name(info.get("name"), exe),
                 "exe": exe, "vram_mb": (gpu or {}).get("vram_mb"), "kinds": sorted(set(kinds)), "notes": notes,
-                "group_id": group_id_for(info.get("name"), exe)}
+                "group_id": group_id_for(info.get("name"), exe), "create_time": info.get("create_time")}
 
     def _group_items(self, items: dict[int, dict]) -> list[dict]:
         grouped: dict[str, list[dict]] = {}
@@ -300,6 +352,10 @@ class GpuFree:
                 if it:
                     items[pid] = it
         self._last = items
+        live = set(items)
+        for pid in list(self._requested):
+            if pid not in live:
+                self._requested.pop(pid, None)
         grouped = self._group_items(items)
         self._groups = {g["id"]: g for g in grouped}
         try:
@@ -334,7 +390,11 @@ class GpuFree:
         denied, why = is_denied(pid, cur.get("name"), cur.get("exe"), self._own(), cur.get("username"))
         if denied:
             return None, "This app is protected and was left open."
-        if (cur.get("name") or "").lower() != (self._last[pid]["name"] or "").lower():
+        last = self._last[pid]
+        if (cur.get("name") or "").lower() != (last.get("name") or "").lower():
+            return None, "That app changed. Look for heavy apps again."
+        last_created, now_created = last.get("create_time"), cur.get("create_time")
+        if last_created is not None and now_created is not None and last_created != now_created:
             return None, "That app changed. Look for heavy apps again."
         return cur, ""
 
@@ -389,16 +449,30 @@ class GpuFree:
         targets = list((group or {}).get("pids") or [pid])
         if not confirm_unsaved:
             return {"pid": pid, "status": "refused", "detail": "Confirm that unsaved work in this app will be lost."}
-        times = [self._requested[p] for p in targets if p in self._requested]
-        if not times:
+        if not psutil_available():
+            try:
+                import diaglog
+                diaglog.log("WARN", "gpu_force_refused", pid=pid, why="process details unavailable")
+            except Exception:
+                pass
+            return {"pid": pid, "status": "refused", "detail": "Force close is not available right now."}
+        alive_targets = [p for p in targets if self._alive(p)]
+        if not alive_targets:
+            for p in targets:
+                self._requested.pop(p, None)
+            return {"pid": pid, "status": "gone", "detail": "already closed"}
+        missing = [p for p in alive_targets if p not in self._requested]
+        if missing:
             return {"pid": pid, "status": "refused", "detail": "Ask it to close normally first."}
-        wait = FORCE_AFTER_S - (self.clock() - min(times))
+        waits = [FORCE_AFTER_S - (self.clock() - self._requested[p]) for p in alive_targets]
+        wait = max(waits) if waits else 0
         if wait > 0:
             return {"pid": pid, "status": "refused", "detail": f"Wait {int(wait) + 1} more seconds for it to close on its own."}
         killed = []
         last_why = "already closed"
         for p in targets:
             if not self._alive(p):
+                self._requested.pop(p, None)
                 continue
             cur, why = self._current(p)
             if cur is None:
@@ -406,6 +480,7 @@ class GpuFree:
                 continue
             self._killer(p)
             killed.append(p)
+            self._requested.pop(p, None)
             self.ledger("gpu_force_closed", pid=p, name=cur.get("name"), group_id=(group or {}).get("id"))
             try:
                 import diaglog
@@ -415,6 +490,8 @@ class GpuFree:
         if killed:
             return {"pid": pid, "pids": killed, "status": "force_closed", "detail": "ended"}
         if all(not self._alive(p) for p in targets):
+            for p in targets:
+                self._requested.pop(p, None)
             return {"pid": pid, "status": "gone", "detail": "already closed"}
         return {"pid": pid, "status": "refused", "detail": last_why}
 

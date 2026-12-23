@@ -91,11 +91,22 @@ def classify(text) -> str:
 
 
 _APP_VERSION = ""
+_RUNTIME_INFO = ""
 
 
 def set_app_version(version: str) -> None:
     global _APP_VERSION
     _APP_VERSION = str(version or "")
+
+
+def set_runtime_info(text: str) -> None:
+    """Pinned model id and sampling settings for copied error reports."""
+    global _RUNTIME_INFO
+    _RUNTIME_INFO = str(text or "")
+
+
+def current_runtime_info() -> str:
+    return _RUNTIME_INFO
 
 
 def current_app_version() -> str:
@@ -123,8 +134,11 @@ def details_text(code: str, raw: str, app_version: str | None = None) -> str:
     """What the Copy details button copies. No tokens, no scan data, no MAC addresses."""
     raw = re.sub(r"(?i)\b([0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2})[:-][0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2}\b", r"\1:xx:xx:xx", str(raw or ""))
     ver = app_version if app_version is not None else current_app_version()
-    return "\n".join([f"Home Castle {ver}", f"time: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
-                      f"system: {platform.system()} {platform.release()}", f"code: {code}", f"message: {raw[:800]}"])
+    lines = [f"Home Castle {ver}", f"time: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
+             f"system: {platform.system()} {platform.release()}", f"code: {code}", f"message: {raw[:800]}"]
+    if _RUNTIME_INFO:
+        lines.append("helper: " + _RUNTIME_INFO[:400])
+    return "\n".join(lines)
 
 
 def friendly(err, code: str | None = None) -> dict:
@@ -154,8 +168,12 @@ def self_check(f: dict) -> dict:
     add("model", lvl, "AI helper", "Ready.", code, str(f.get("model_message") or ""))
     add("network", "ok" if f.get("subnets_found") else "bad", "Home network found", "Found.", "no_network")
     h = f.get("home_status")
-    add("home", "bad" if h == "mismatch" else ("ok" if h in ("match", "unsaved", None) else "warn"), "Same network as your saved home", "Matches (or not saved yet).", "wrong_network")
-    add("vpn", "bad" if f.get("vpn") else "ok", "No VPN in the way", "No VPN detected.", "vpn_active", ", ".join(f.get("vpn") or []))
+    add("home", "bad" if h in ("mismatch", "unknown") else ("ok" if h in ("match", "unsaved", None) else "warn"), "Same network as your saved home", "Matches (or not saved yet).", "wrong_network")
+    vpn = f.get("vpn")
+    if vpn is None:
+        add("vpn", "bad", "No VPN in the way", "No VPN detected.", "vpn_active", "VPN check failed")
+    else:
+        add("vpn", "bad" if vpn else "ok", "No VPN in the way", "No VPN detected.", "vpn_active", ", ".join(vpn or []))
     free = f.get("disk_free_gb")
     add("disk", "ok" if free is None or free >= 2 else "bad", "Free storage space", "Enough space.", "disk_full", f"{free} GB free" if free is not None else "")
     add("data", "ok" if f.get("data_writable", True) else "bad", "Can save results", "Results can be saved on this PC.", "unknown")

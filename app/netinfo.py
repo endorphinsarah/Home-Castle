@@ -34,8 +34,12 @@ def detect_subnets(run=winproc.run) -> list[dict]:
         except Exception:
             pass
         return []
+    if data is None:
+        return []
     if isinstance(data, dict):
         data = [data]
+    if not isinstance(data, list):
+        return []
     import ipaddress
     out = []
     for i, d in enumerate(data):
@@ -145,7 +149,14 @@ def hardware_info(run=winproc.run) -> dict:
             for line in out.strip().splitlines():
                 p = [x.strip() for x in line.split(",")]
                 if len(p) >= 3:
-                    info["gpus"].append({"name": p[0], "vram_mb": int(p[1]), "driver": p[2]})
+                    vram = None
+                    raw = (p[1] or "").strip()
+                    if raw and raw.upper() not in {"N/A", "[N/A]", "NA"}:
+                        try:
+                            vram = int(float(raw.split()[0]))
+                        except ValueError:
+                            vram = None
+                    info["gpus"].append({"name": p[0], "vram_mb": vram, "driver": p[2]})
         except Exception:
             pass
     return info

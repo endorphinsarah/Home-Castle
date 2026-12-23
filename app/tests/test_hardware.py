@@ -14,6 +14,12 @@ def test_parse_header_and_mib_units_two_gpus():
     assert g[1]["vram_total_mb"] == 6144 and g[1]["vram_free_mb"] == 5900
 
 
+def test_parse_nvidia_smi_handles_na_values():
+    rows = hw.parse_nvidia_smi_csv("0, NVIDIA GeForce RTX 3070 Ti, 8192, [N/A]\n1, Broken GPU, [N/A], [N/A]\n")
+    assert len(rows) == 1
+    assert rows[0]["vram_total_mb"] == 8192 and rows[0]["vram_free_mb"] == 8192
+
+
 def test_parse_garbage_and_empty():
     assert hw.parse_nvidia_smi_csv("") == []
     assert hw.parse_nvidia_smi_csv("NVIDIA-SMI has failed because it couldn't communicate with the driver.") == []
@@ -39,6 +45,7 @@ def test_detect_uses_registry_when_nvidia_smi_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(hw, "IS_WIN", True)
     d = hw.detect(tmp_path, registry=lambda: [("Some GPU", 12 * 2**30)])
     assert d["best_gpu"]["vram_total_mb"] == 12288 and d["free_disk_bytes"] > 0
+    assert "cpu" in d and "logical_count" in d["cpu"]
 
 
 def test_detect_prefers_gpu_with_most_free_vram(monkeypatch, tmp_path):

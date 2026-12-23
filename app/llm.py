@@ -25,6 +25,29 @@ from pathlib import Path
 import winproc
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+DEFAULT_INFERENCE = {"temperature": 0.0, "top_p": 1.0, "top_k": 1, "seed": 1, "ctx": 8192, "reasoning": "off"}
+
+
+def pinned_inference(entry: dict | None = None, manifest: dict | None = None) -> dict:
+    """Deterministic sampling settings for one curated helper."""
+    base = dict(DEFAULT_INFERENCE)
+    if manifest:
+        base.update(manifest.get("default_inference") or {})
+    if entry:
+        base.update(entry.get("inference") or {})
+    base["temperature"] = float(base.get("temperature", 0.0))
+    base["top_p"] = float(base.get("top_p", 1.0))
+    base["top_k"] = int(base.get("top_k", 1))
+    base["seed"] = int(base.get("seed", 1))
+    base["ctx"] = int(base.get("ctx", 8192))
+    base["reasoning"] = str(base.get("reasoning") or "off")
+    return base
+
+
+def inference_summary(model_id: str | None, settings: dict) -> str:
+    return (f"id={model_id or 'none'} temperature={settings.get('temperature')} top_p={settings.get('top_p')} "
+            f"top_k={settings.get('top_k')} seed={settings.get('seed')} ctx={settings.get('ctx')} "
+            f"reasoning={settings.get('reasoning')}")
 
 
 class LLMError(RuntimeError):
@@ -104,12 +127,26 @@ class LLMClient:
         pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Loopback model calls must not follow a redirect off this computer."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise LLMError("The helper program tried to send the request somewhere else, so it was stopped.")
+
+
+_LOOPBACK_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _urlopen_loopback(req, timeout):
+    return _LOOPBACK_OPENER.open(req, timeout=timeout)
+
+
 def _post_json(url: str, body: dict, headers: dict, timeout: int) -> dict:
     assert_loopback(url)
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _urlopen_loopback(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.URLError as e:
         raise LLMError(f"Model server request failed: {e}") from None
@@ -118,7 +155,7 @@ def _post_json(url: str, body: dict, headers: dict, timeout: int) -> dict:
 def _get_json(url: str, headers: dict, timeout: int) -> dict:
     assert_loopback(url)
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _urlopen_loopback(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -126,24 +163,31 @@ class OpenAICompatClient(LLMClient):
     """llama-server (or any OpenAI-compatible server on loopback)."""
     name = "llama.cpp"
 
-    def __init__(self, base_url: str, api_key: str | None = None, model: str = "local", temperature: float = 0.0):
+    def __init__(self, base_url: str, api_key: str | None = None, model: str = "local", temperature: float = 0.0,
+                 inference: dict | None = None):
         assert_loopback(base_url)
         self.base = base_url.rstrip("/")
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.model = model
-        self.temperature = temperature
+        self.inference = pinned_inference({"inference": inference} if inference else None)
+        self.temperature = float(self.inference["temperature"] if inference else temperature)
         self.proc: LlamaServer | None = None
 
     def ready(self):
         try:
             req = urllib.request.Request(self.base + "/health", headers=self.headers)
-            with urllib.request.urlopen(req, timeout=3) as r:
+            with _urlopen_loopback(req, timeout=3) as r:
                 return (r.status == 200), "ok"
         except Exception as e:
             return False, str(e)[:120]
 
     def chat(self, messages, json_mode=False, max_tokens=1500, timeout=900):
-        body = {"model": self.model, "messages": messages, "temperature": self.temperature, "max_tokens": max_tokens, "stream": False}
+        inf = self.inference
+        body = {"model": self.model, "messages": messages, "temperature": inf["temperature"], "top_p": inf["top_p"],
+                "top_k": inf["top_k"], "seed": inf["seed"], "max_tokens": max_tokens, "stream": False}
+        if inf.get("reasoning") == "off":
+            body["reasoning_effort"] = "none"
+            body["chat_template_kwargs"] = {"enable_thinking": False}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
         out = _post_json(self.base + "/v1/chat/completions", body, self.headers, timeout)
@@ -175,7 +219,8 @@ class OllamaClient(LLMClient):
 
     def chat(self, messages, json_mode=False, max_tokens=1500, timeout=900):
         body = {"model": self.model, "messages": messages, "stream": False, "keep_alive": self.keep_alive,
-                "options": {"temperature": self.temperature, "num_ctx": self.num_ctx, "num_predict": max_tokens}}
+                "options": {"temperature": 0.0, "top_p": 1.0, "top_k": 1, "seed": 1,
+                            "num_ctx": self.num_ctx, "num_predict": max_tokens}}
         if json_mode:
             body["format"] = "json"
         out = _post_json(self.base + "/api/chat", body, {}, timeout)
@@ -280,12 +325,23 @@ class LlamaServer:
 
     def build_args(self, help_text: str = "") -> list[str]:
         c = self.cfg
+        inf = pinned_inference({"inference": c.get("inference")} if c.get("inference") else None)
+        ctx = c.get("ctx", inf["ctx"])
         args = [self.binary, "-m", self.model_path, "--host", "127.0.0.1", "--port", str(self.port), "--api-key", self.api_key,
-                "--jinja", "-c", str(c.get("ctx", 8192)), "-ngl", str(c.get("ngl", 99))]
+                "--jinja", "-c", str(ctx), "-ngl", str(c.get("ngl", 99)),
+                "--temp", str(inf["temperature"]), "--top-p", str(inf["top_p"]), "--top-k", str(inf["top_k"]),
+                "--seed", str(inf["seed"])]
+        if inf.get("reasoning") == "off" and (not help_text or "--reasoning-budget" in help_text):
+            args += ["--reasoning-budget", "0"]
         if c.get("cpu_moe", True):
             if "--cpu-moe" in help_text or not help_text:
                 args.append("--cpu-moe")
-        args += [str(x) for x in c.get("extra_args", [])]
+        extra = [str(x) for x in c.get("extra_args", [])]
+        for tok in extra:
+            low = tok.strip().lower()
+            if low == "--host" or low.startswith("--host="):
+                raise LLMError("The helper program must stay on this computer only.")
+        args += extra
         return args
 
     def start(self, log_dir: Path) -> None:
@@ -377,7 +433,7 @@ def start_llamacpp(cfg_llama: dict, models_dir: Path, app_dir: Path, log_dir: Pa
         raise LLMError("Model file is missing.")
     port, key = free_port(), secrets.token_urlsafe(24)
     srv = LlamaServer(binary, model, port, key, cfg_llama)
-    client = OpenAICompatClient(f"http://127.0.0.1:{port}", api_key=key)
+    client = OpenAICompatClient(f"http://127.0.0.1:{port}", api_key=key, inference=cfg_llama.get("inference"))
     srv.start(log_dir)
     client.proc = srv
     srv.wait_ready(client)
@@ -441,7 +497,7 @@ def ensure_model(model_cfg: dict, models_dir: Path, progress=None, opener=urllib
         if free is not None and free < need:
             try:
                 import diaglog
-                diaglog.log("ERROR", "model_download_disk", free=free, need=need)
+                diaglog.log("ERROR", "model_download_no_disk_space", free=free, need=need)
             except Exception:
                 pass
             raise LLMError("Your computer needs a bit more free storage space to download the helper.")
@@ -535,38 +591,95 @@ class LLMManager:
         cid = self.choice_id()
         return next((m for m in self.manifest["models"] if m["id"] == cid), None)
 
+    def _file_ready(self, entry: dict) -> bool:
+        path = self._models_dir() / entry["file"]
+        try:
+            return path.is_file() and path.stat().st_size == int(entry["file_size_bytes"])
+        except OSError:
+            return False
+
+    def reusable_entry(self, sel: dict | None = None) -> dict | None:
+        """A model file already on disk that matches the automatic pick, or another suitable downloaded file."""
+        pick_id = ((sel or {}).get("pick") or {}).get("id")
+        by_id = {m["id"]: m for m in self.manifest.get("models") or []}
+        if pick_id and pick_id in by_id and self._file_ready(by_id[pick_id]):
+            return by_id[pick_id]
+        for m in self.manifest.get("models") or []:
+            if self._file_ready(m):
+                return m
+        return None
+
     def plan(self, refresh: bool = False) -> dict:
         """Hardware + recommended model + reason + alternatives, for the setup card."""
         import hardware
         import select_model
         if self._plan_cache and not refresh and time.time() - self._plan_cache[0] < 60:
             return self._plan_cache[1]
-        hw = (self._hw or hardware.detect)(self._models_dir())
-        sel = select_model.select(self.manifest, hw.get("best_gpu"), hw["ram"]["total_mb"], hw.get("free_disk_bytes"))
-        out = {"hardware": {"gpus": hw["gpus"], "best_gpu": hw.get("best_gpu"), "ram": hw["ram"], "free_disk_gb": round((hw.get("free_disk_bytes") or 0) / 1e9, 1)},
-               "selection": sel, "chosen": self.choice_id(), "all_models": [select_model._view(m) for m in self.manifest["models"]]}
+        try:
+            hw = (self._hw or hardware.detect)(self._models_dir())
+        except Exception as e:
+            try:
+                import diaglog
+                diaglog.exception("hardware_detect_failed", e)
+            except Exception:
+                pass
+            hw = {"gpus": [], "best_gpu": None, "ram": {"total_mb": None, "available_mb": None}, "free_disk_bytes": None, "cpu": {}}
+        ram_total = (hw.get("ram") or {}).get("total_mb")
+        sel = select_model.select(self.manifest, hw.get("best_gpu"), ram_total, hw.get("free_disk_bytes"))
+        reuse = self.reusable_entry(sel)
+        plain = select_model.plain_setup(sel, reuse=bool(reuse and sel.get("pick") and reuse["id"] == sel["pick"]["id"]))
+        if reuse and (not sel.get("pick") or reuse["id"] != (sel.get("pick") or {}).get("id")):
+            # A different already-downloaded helper is still better than asking grandma to download again.
+            view = select_model._view(reuse)
+            sel = dict(sel)
+            sel["pick"] = view
+            sel["download_label"] = view["download_label"]
+            plain = select_model.plain_setup(sel, reuse=True)
+        out = {"hardware": {"gpus": hw["gpus"], "best_gpu": hw.get("best_gpu"), "ram": hw["ram"],
+                            "free_disk_gb": round((hw.get("free_disk_bytes") or 0) / 1e9, 1), "cpu": hw.get("cpu") or {}},
+               "selection": sel, "chosen": self.choice_id(),
+               "all_models": [select_model._view(m) for m in self.manifest["models"] if m.get("status") == "verified"],
+               "custom_path": bool((self.cfg.get("llama_cpp") or {}).get("model_path")),
+               "plain": plain, "reuse": bool(plain.get("reuse")), "reuse_id": (reuse or {}).get("id")}
         try:
             import diaglog
             dbg = sel.get("debug") or {}
             gpu = hw.get("best_gpu") or {}
+            diaglog.log("INFO", "hardware_scan",
+                        gpu_count=len(hw.get("gpus") or []), gpu=gpu.get("name"),
+                        vram_total_mb=gpu.get("vram_total_mb"), vram_free_mb=gpu.get("vram_free_mb"),
+                        ram_total_mb=ram_total, ram_available_mb=(hw.get("ram") or {}).get("available_mb"),
+                        free_disk_bytes=hw.get("free_disk_bytes"),
+                        cpu=(hw.get("cpu") or {}).get("name"), cpu_logical=(hw.get("cpu") or {}).get("logical_count"))
             diaglog.log("INFO", "model_plan",
                         gpu=gpu.get("name"), vram_total_mb=gpu.get("vram_total_mb"), vram_free_mb=gpu.get("vram_free_mb"),
-                        ram_total_mb=(hw.get("ram") or {}).get("total_mb"), ram_available_mb=(hw.get("ram") or {}).get("available_mb"),
-                        free_disk_bytes=hw.get("free_disk_bytes"), pick_id=dbg.get("pick_id"), quant=dbg.get("quant"),
+                        ram_total_mb=ram_total, ram_available_mb=(hw.get("ram") or {}).get("available_mb"),
+                        free_disk_bytes=hw.get("free_disk_bytes"), pick_id=dbg.get("pick_id") or (sel.get("pick") or {}).get("id"),
+                        quant=dbg.get("quant") or (sel.get("pick") or {}).get("quant"),
                         mode=dbg.get("mode") or sel.get("mode"), extra_args=sel.get("llama_server_extra_args"),
                         skipped_disk=dbg.get("skipped_disk"), technical_reason=dbg.get("technical_reason"),
-                        user_reason=sel.get("reason"), user_hint=sel.get("hint"))
+                        user_reason=sel.get("reason"), user_hint=sel.get("hint"),
+                        reuse=bool(plain.get("reuse")), reuse_id=(reuse or {}).get("id"))
+            if not sel.get("pick"):
+                diaglog.log("ERROR", "model_plan_no_pick", reason=sel.get("reason"), mode=sel.get("mode"))
+            if hw.get("free_disk_bytes") is not None and sel.get("pick"):
+                need = int(sel["pick"]["size_bytes"]) + 2 * 2**30
+                if hw["free_disk_bytes"] < need and not plain.get("reuse"):
+                    diaglog.log("ERROR", "model_plan_no_disk_space", free=hw["free_disk_bytes"], need=need)
         except Exception:
             pass
         self._plan_cache = (time.time(), out)
         return out
 
-    def set_choice(self, model_id: str) -> dict:
-        """Accept the recommendation or override with another manifest entry. Does NOT download anything."""
+    def _write_choice(self, model_id: str) -> None:
         if not any(m["id"] == model_id for m in self.manifest["models"]):
             raise LLMError("That helper is not on the list.")
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._choice_path().write_text(json.dumps({"model_id": model_id}), encoding="utf-8")
+
+    def set_choice(self, model_id: str) -> dict:
+        """Accept the recommendation or override with another manifest entry. Does NOT download anything."""
+        self._write_choice(model_id)
         self.client = None
         self.init()
         return {"state": self.state, "message": self.message}
@@ -588,7 +701,25 @@ class LLMManager:
             else:
                 e = self.entry()
                 if e is None:
-                    self.state, self.message = "needs_setup", "Choose a helper on the setup card"
+                    try:
+                        planned = self.plan()
+                        reuse = self.reusable_entry(planned.get("selection"))
+                        if reuse:
+                            self._write_choice(reuse["id"])
+                            e = reuse
+                            try:
+                                import diaglog
+                                diaglog.log("INFO", "model_reused", model_id=reuse["id"], file=reuse["file"])
+                            except Exception:
+                                pass
+                    except Exception as plan_ex:
+                        try:
+                            import diaglog
+                            diaglog.exception("model_reuse_check_failed", plan_ex)
+                        except Exception:
+                            pass
+                if e is None:
+                    self.state, self.message = "needs_setup", "Download the AI helper on the setup card"
                 elif not (self._models_dir() / e["file"]).is_file():
                     self.state, self.message = "model_missing", "The helper file is not downloaded yet"
                 else:
@@ -610,8 +741,37 @@ class LLMManager:
     def download(self, progress=None) -> None:
         e = self.entry()
         if e is None:
+            try:
+                import diaglog
+                diaglog.log("ERROR", "model_download_failed", detail="no model chosen")
+            except Exception:
+                pass
             raise LLMError("No model chosen.")
-        ensure_model({"url": e["url"], "file": e["file"], "sha256": e["sha256"], "size_bytes": e["file_size_bytes"]}, self._models_dir(), progress)
+        dest = self._models_dir() / e["file"]
+        if dest.is_file() and verify_model(dest, e["sha256"], e["file_size_bytes"], progress):
+            try:
+                import diaglog
+                diaglog.log("INFO", "model_download_skipped_reuse", model_id=e["id"], file=e["file"])
+            except Exception:
+                pass
+            return
+        try:
+            ensure_model({"url": e["url"], "file": e["file"], "sha256": e["sha256"], "size_bytes": e["file_size_bytes"]}, self._models_dir(), progress)
+        except Exception as ex:
+            try:
+                import diaglog
+                msg = str(ex).lower()
+                if "safety check" in msg or "sha-256" in msg:
+                    diaglog.log("ERROR", "model_download_hash_mismatch", model_id=e["id"])
+                elif "storage" in msg:
+                    diaglog.log("ERROR", "model_download_no_disk_space", model_id=e["id"])
+                elif "cancel" in msg:
+                    diaglog.log("ERROR", "model_download_cancelled", model_id=e["id"])
+                else:
+                    diaglog.exception("model_download_failed", ex, model_id=e["id"])
+            except Exception:
+                pass
+            raise
 
     def start(self) -> None:
         with self._lock:
@@ -622,11 +782,22 @@ class LLMManager:
                 self.state, self.message = "error", "model file failed SHA-256 verification; delete it and download again"
                 return
             m = dict(self.cfg["llama_cpp"])
+            inf = pinned_inference(e, self.manifest)
+            m["inference"] = inf
+            m["ctx"] = inf["ctx"]
             if m.get("cpu_moe", "auto") == "auto":
                 try:
                     m["cpu_moe"] = self.plan()["selection"]["mode"] != "full_gpu"
                 except Exception:
                     m["cpu_moe"] = True
+            summary = inference_summary(e["id"], inf)
+            try:
+                import diaglog
+                import errors as errmod
+                diaglog.log("INFO", "model_runtime", model_id=e["id"], settings=summary)
+                errmod.set_runtime_info(summary)
+            except Exception:
+                pass
             try:
                 self.client = start_llamacpp({**m, "model_path": str(path)}, self._models_dir(), self.app_dir, self.data_dir / "logs")
                 self.state, self.message = "ready", f"llama.cpp {e['file']}"
