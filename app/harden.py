@@ -150,7 +150,7 @@ def plan(audit_result: dict, catalog: dict) -> dict:
 
 
 class HardeningSession:
-    def __init__(self, app_dir: Path, data_dir: Path, store, clock, restore: RestoreGuard | None = None, app_version: str = "0.1.9"):
+    def __init__(self, app_dir: Path, data_dir: Path, store, clock, restore: RestoreGuard | None = None, app_version: str = "0.2.0"):
         self.app_dir = Path(app_dir)
         self.data_dir = Path(data_dir)
         self.store = store
