@@ -50,6 +50,16 @@ def test_write_mode_refuses_unverified_catalog(tmp_path):
         catmod.load_catalog(tmp_path / "catalog", verify=False, for_write=True)
 
 
+def test_crlf_checkout_still_matches_manifest(tmp_path):
+    shutil.copytree(CATALOG, tmp_path / "catalog")
+    for name in ("rules.json", "windows-defaults.json"):
+        path = tmp_path / "catalog" / name
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    catmod.verify_manifest(tmp_path / "catalog", for_write=True)
+    cat = catmod.load_catalog(tmp_path / "catalog", verify=True, for_write=True)
+    assert cat["checks"]
+
+
 def test_catalog_rejects_executable_fields():
     row = json.loads((CATALOG / "rules.json").read_text(encoding="utf-8"))["checks"][0]
     row = dict(row)

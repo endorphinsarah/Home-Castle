@@ -1,0 +1,2 @@
+# Keep the signed check catalog byte-stable across Windows checkouts.
+app/catalog/*.json text eol=lf

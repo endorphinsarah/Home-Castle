@@ -28,12 +28,19 @@ class CatalogError(Exception):
     """The check list did not match the shipped copy. Write modes must refuse to run."""
 
 
+def canonical_catalog_bytes(path: Path) -> bytes:
+    """Hash catalog JSON independently of Windows CRLF checkout.
+
+    Git may rewrite LF to CRLF on Windows. The shipped hashes are computed
+    from LF-normalized bytes so a normal checkout still verifies, while any
+    content change still fails closed.
+    """
+    data = Path(path).read_bytes()
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return hashlib.sha256(canonical_catalog_bytes(path)).hexdigest()
 
 
 def catalog_dir(app_dir: Path) -> Path:
