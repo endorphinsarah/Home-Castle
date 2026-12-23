@@ -8,7 +8,10 @@ import shutil
 import socket
 import sys
 
+import ipaddress
+
 import winproc
+from scope import RFC1918
 
 IS_WIN = sys.platform == "win32"
 
@@ -26,6 +29,8 @@ def detect_subnets(run=winproc.run) -> list[dict]:
     try:
         cp = run(winproc.powershell_argv(_PS_SUBNETS),
                  capture_output=True, text=True, timeout=30, shell=False)
+        if getattr(cp, "returncode", 0):
+            raise RuntimeError(f"subnet detect exited with code {cp.returncode}")
         data = json.loads(cp.stdout or "[]")
     except Exception as e:
         try:
@@ -40,12 +45,13 @@ def detect_subnets(run=winproc.run) -> list[dict]:
         data = [data]
     if not isinstance(data, list):
         return []
-    import ipaddress
     out = []
     for i, d in enumerate(data):
+        if not isinstance(d, dict):
+            continue
         try:
             iface = ipaddress.ip_interface(f"{d['ip']}/{d['prefix']}")
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, TypeError):
             continue
         gw = d.get("gateway")
         if isinstance(gw, list):
@@ -53,7 +59,9 @@ def detect_subnets(run=winproc.run) -> list[dict]:
         if isinstance(gw, dict):
             gw = gw.get("NextHop") or gw.get("nextHop")
         gw = str(gw).strip() if gw else None
-        out.append({"index": i, "alias": str(d.get("alias")), "ip": str(iface.ip), "prefix": iface.network.prefixlen,
+        alias = d.get("alias")
+        alias = str(alias).strip() if alias not in (None, "") else None
+        out.append({"index": i, "alias": alias, "ip": str(iface.ip), "prefix": iface.network.prefixlen,
                     "gateway": gw or None, "cidr": str(iface.network)})
     return out
 
@@ -65,11 +73,27 @@ def read_arp_text(run=winproc.run) -> str:
         return ""
 
 
+def _private_ipv4(ip) -> str | None:
+    try:
+        addr = ipaddress.ip_address(str(ip).strip())
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if addr.version != 4 or not any(addr in block for block in RFC1918):
+        return None
+    return str(addr)
+
+
 def local_ipv4s(candidates: list[dict]) -> list[str]:
-    ips = {c["ip"] for c in candidates}
+    ips = set()
+    for c in candidates or []:
+        ip = _private_ipv4((c or {}).get("ip") if isinstance(c, dict) else None)
+        if ip:
+            ips.add(ip)
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
+            ip = _private_ipv4(info[4][0])
+            if ip:
+                ips.add(ip)
     except OSError:
         pass
     return sorted(ips)

@@ -13,14 +13,17 @@ import sys
 from pathlib import Path
 
 import winproc
+from scope import ScopeError, parse_locked_network
 
 IS_WIN = sys.platform == "win32"
 VPN_WORDS = re.compile(r"vpn|wireguard|wintun|tap-windows|openvpn|nordlynx|tailscale|zerotier|proton|mullvad|expressvpn|anyconnect|globalprotect|fortinet|pulse secure|surfshark|windscribe", re.I)
 WIFI_ALIAS = re.compile(r"wi-?fi|wireless|wlan", re.I)
+WIRED_ALIAS = re.compile(r"ethernet|\blan\b|wired", re.I)
+SAVED_UNREADABLE = "the saved home network could not be read"
 
 
 def parse_netsh_ssid(text: str) -> str | None:
-    """Parse 'netsh wlan show interfaces'. Only a CONNECTED interface counts. 'BSSID' lines are not the SSID."""
+    """Parse 'netsh wlan show interfaces'. Only a CONNECTED interface counts. Missing or unreadable State fails closed. 'BSSID' lines are not the SSID."""
     ssid, state = None, None
     for line in (text or "").splitlines():
         m = re.match(r"^\s*(SSID|State)\s*:\s*(.*)$", line)
@@ -28,9 +31,9 @@ def parse_netsh_ssid(text: str) -> str | None:
             continue
         if m.group(1) == "State":
             state = m.group(2).strip().lower()
-        elif m.group(1) == "SSID" and state in (None, "connected"):
+        elif m.group(1) == "SSID" and state == "connected":
             ssid = m.group(2).strip() or None
-    return ssid if state in (None, "connected") else None
+    return ssid if state == "connected" else None
 
 
 def current_ssid(run=winproc.run) -> str | None:
@@ -50,7 +53,7 @@ def vpn_names(adapter_lines: list[str]) -> list[str]:
 def vpn_active(run=winproc.run) -> list[str] | None:
     """VPN adapter names, [] if none, or None if the check itself failed (unknown)."""
     if not IS_WIN:
-        return []
+        return None
     try:
         ps = "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.InterfaceDescription }"
         cp = run(winproc.powershell_argv(ps), capture_output=True, text=True, timeout=15, shell=False)
@@ -80,6 +83,14 @@ def is_wifi_alias(alias: str | None) -> bool:
     return bool(WIFI_ALIAS.search(alias or ""))
 
 
+def is_wired_alias(alias: str | None) -> bool:
+    """True only for a clearly wired adapter name. Unknown names are not treated as wired."""
+    text = (alias or "").strip()
+    if not text or is_wifi_alias(text):
+        return False
+    return bool(WIRED_ALIAS.search(text))
+
+
 def plain_connection_label(cand: dict, ssid: str | None = None) -> str:
     """Warm label for the home-network card. Never includes addresses or CIDR."""
     alias = str(cand.get("alias") or "").strip()
@@ -93,9 +104,24 @@ def plain_connection_label(cand: dict, ssid: str | None = None) -> str:
 
 
 def identity(cand: dict, ssid: str | None, arp_text: str) -> dict:
-    wifi = is_wifi_alias(cand.get("alias"))
+    alias = cand.get("alias")
+    # Keep the Wi-Fi name unless the adapter is clearly wired. An unrecognized
+    # name must not drop a pinned SSID and skip the home-network check.
+    wifi = is_wifi_alias(alias) or (bool(ssid) and not is_wired_alias(alias))
     return {"ssid": ssid if wifi else None, "gateway_ip": cand.get("gateway"), "gateway_mac": gateway_mac(cand.get("gateway"), arp_text), "cidr": cand["cidr"],
-            "adapter": cand.get("alias"), "wifi": wifi}
+            "adapter": alias, "wifi": wifi}
+
+
+def _saved_lock_ok(d: dict) -> bool:
+    """A saved home network must be a private lock with at least one identity pin."""
+    cidr = d.get("cidr")
+    if not isinstance(cidr, str):
+        return False
+    try:
+        parse_locked_network(cidr)
+    except (ScopeError, TypeError, ValueError):
+        return False
+    return bool(d.get("ssid") or d.get("gateway_ip") or d.get("gateway_mac"))
 
 
 class HomeNetwork:
@@ -105,9 +131,9 @@ class HomeNetwork:
     def load(self) -> dict | None:
         try:
             d = json.loads(self.path.read_text(encoding="utf-8"))
-            return d if isinstance(d, dict) and d.get("cidr") else None
         except (OSError, ValueError):
             return None
+        return d if isinstance(d, dict) and _saved_lock_ok(d) else None
 
     def save(self, ident: dict) -> dict:
         d = {k: ident.get(k) for k in ("ssid", "gateway_ip", "gateway_mac", "cidr", "adapter")}
@@ -118,25 +144,31 @@ class HomeNetwork:
         return d
 
     def check(self, cur: dict) -> dict:
+        if not self.path.is_file():
+            return {"status": "unsaved", "reasons": [], "saved": None, "current": cur}
         saved = self.load()
         if saved is None:
-            return {"status": "unsaved", "reasons": [], "saved": None, "current": cur}
+            return {"status": "unknown", "reasons": [SAVED_UNREADABLE], "saved": None, "current": cur}
         why = []
         unknown = []
         if saved["cidr"] != cur["cidr"]:
             why.append("this connection uses a different home address range than the one you saved")
-        if saved.get("gateway_ip") and cur.get("gateway_ip") and saved["gateway_ip"] != cur["gateway_ip"]:
-            why.append("the router address looks different from the one you saved")
+        if saved.get("gateway_ip"):
+            if not cur.get("gateway_ip"):
+                unknown.append("the router could not be checked right now")
+            elif saved["gateway_ip"] != cur["gateway_ip"]:
+                why.append("the router address looks different from the one you saved")
         if saved.get("gateway_mac"):
             if not cur.get("gateway_mac"):
                 unknown.append("the router could not be checked right now")
             elif saved["gateway_mac"] != cur["gateway_mac"]:
                 why.append("the router looks different from the one you saved")
         if saved.get("ssid"):
-            if cur.get("wifi") and not cur.get("ssid"):
+            if cur.get("ssid"):
+                if saved["ssid"] != cur["ssid"]:
+                    why.append(f"you are on the Wi-Fi '{cur['ssid']}' instead of '{saved['ssid']}'")
+            elif cur.get("wifi") or not is_wired_alias(cur.get("adapter")):
                 unknown.append("the Wi-Fi name could not be checked right now")
-            elif cur.get("ssid") and saved["ssid"] != cur["ssid"]:
-                why.append(f"you are on the Wi-Fi '{cur['ssid']}' instead of '{saved['ssid']}'")
         if why:
             return {"status": "mismatch", "reasons": why, "saved": saved, "current": cur}
         if unknown:
