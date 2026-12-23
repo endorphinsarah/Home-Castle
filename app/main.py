@@ -130,9 +130,9 @@ def selftest() -> int:
         _log_startup(dd)
     except Exception as e:
         problems.append(f"log/data dir: {e}")
-    for name in ("auditlog", "backend", "chips", "devices", "diaglog", "errors", "findings", "gpu_free", "hardware", "history",
-                 "inventory", "llm", "netident", "netinfo", "reminder", "report", "scanner", "scope", "select_model", "settings",
-                 "single_instance", "webview", "winproc"):
+    for name in ("auditlog", "backend", "baseline", "catalog", "chips", "devices", "diaglog", "errors", "findings", "gpu_free", "harden",
+                 "hardware", "history", "hoststate", "inventory", "llm", "netident", "netinfo", "reminder", "report", "restore",
+                 "scanner", "scope", "scoring", "select_model", "settings", "single_instance", "undo", "webview", "winproc"):
         try:
             __import__(name)
         except Exception as e:

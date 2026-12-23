@@ -124,7 +124,7 @@ function chipAction(c) {
 function uiAction(v) {
   if (v === "about" || v === "selfcheck") return openOverlay(v);
   if (v === "summarize") return act(() => api("/api/summarize", {}));
-  const target = { spotlight: "spotlight", findings: "findings", changes: "changes", report: "results" }[v];
+  const target = { spotlight: "spotlight", findings: "findings", changes: "changes", report: "results", hardening: "hardening" }[v];
   if (target) $(target).scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function renderChat() {
@@ -180,6 +180,7 @@ function pendingCardKey(pend) {
   return (pend || []).map((p) => [p.id, p.action, p.title, p.plain, p.command, p.origin, p.target_count, p.kind]);
 }
 function lookScopeLine(p) {
+  if (p.kind === "change" || p.kind === "audit") return "This step stays on this computer. Nothing else is touched.";
   if (p.action === "inventory_discovery" || (p.kind === "scan" && p.action !== "inventory_ports" && p.action !== "verify_check"))
     return "This look stays on your home network.";
   if (p.target_count) return "This look stays on your home network. Devices in this step: " + p.target_count;
@@ -219,6 +220,9 @@ function renderApprovals() {
     pend.forEach((p) => {
       ap.append(el("div", { class: "big" }, p.title));
       ap.append(el("div", { class: "mut" }, "What will happen:"), el("div", null, p.plain || p.command || ""));
+      ((p.meta && p.meta.plan && p.meta.plan.items) || []).forEach((item) => {
+        ap.append(el("div", { class: "mut" }, "• " + (item.plain || item.title)));
+      });
       const tb = [];
       const scope = lookScopeLine(p);
       if (scope) tb.push(el("div", null, scope));
@@ -358,6 +362,37 @@ function renderFindings() {
     });
   });
 }
+function renderHardening() {
+  const h = state.hardening || {};
+  const plan = h.plan || { items: [], count: 0, plain: "" };
+  const watch = h.watch || {};
+  setCard("hardening", [h, !!state.inventory, plan.count, watch.plain], (c) => {
+    if (!state.inventory && !(h.posture && h.posture.score)) { c.className = "card hidden"; return; }
+    c.className = "card";
+    c.append(el("h2", null, "This computer's safety"));
+    const posture = h.posture || {};
+    if (posture.plain) c.append(el("div", { class: "big" }, (posture.label || "Not checked yet") + " · " + posture.plain));
+    if (h.integrity_plain) c.append(el("div", { class: h.integrity_ok === false ? "warn" : "mut" }, h.integrity_plain));
+    c.append(el("div", null, plan.plain || "Nothing to change."));
+    (plan.items || []).slice(0, 8).forEach((item) => {
+      c.append(el("div", { class: "mut" }, "• " + (item.plain || item.title)));
+    });
+    if (watch.plain) c.append(el("div", { class: "mut" }, watch.plain));
+    const checks = watch.checks || {};
+    const labels = { new_failures: "New problem", resolved: "Fixed", regressions: "Came back", stable: "Unchanged" };
+    Object.keys(labels).forEach((k) => {
+      const n = (checks[k] || []).length;
+      if (n) c.append(el("div", { class: "mut" }, labels[k] + ": " + n));
+    });
+    ((watch.devices || {}).events || []).forEach((ev) => c.append(el("div", { class: "mut" }, "• " + (ev.plain || ev.kind))));
+    const row = el("div", { class: "row" });
+    row.append(el("button", { class: "secondary", onclick: () => act(async () => { await api("/api/harden/audit", {}); addMsg("note", "Approve the check card on the right. It only looks."); }) }, "Check this computer"));
+    if (plan.count) row.append(el("button", { onclick: () => act(async () => { await api("/api/harden/apply", {}); addMsg("note", "Read the change list, then Approve or Decline. Nothing changes until you Approve."); }) }, "Show what would change"));
+    row.append(el("button", { class: "secondary", onclick: () => act(async () => { await api("/api/harden/undo", {}); addMsg("note", "Approve the Undo card if you want to put settings back."); }) }, "Undo"));
+    row.append(el("button", { class: "secondary", onclick: () => act(async () => { await api("/api/baseline/save", {}); addMsg("note", "Approve saving this check as the watch snapshot."); }) }, "Save watch snapshot"));
+    c.append(row);
+  });
+}
 function renderChanges() {
   const ch = state.changes;
   setCard("changes", [ch, !!state.inventory], (c) => {
@@ -468,7 +503,7 @@ function applySettings() {
 
 function render() {
   applySettings(); renderHeader(); renderChat(); renderFirstRun(); renderSetup(); renderApprovals(); renderJob(); renderError(); renderNetwork(); renderModelCard();
-  renderSpotlight(); renderFindings(); renderChanges(); renderResults();
+  renderSpotlight(); renderFindings(); renderHardening(); renderChanges(); renderResults();
   if (overlay === "settings") renderOverlay();
 }
 function bindClick(id, fn) {

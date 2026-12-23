@@ -5,7 +5,7 @@ description: Stage 06 of the guided home-network hardening path (Differential). 
 
 # Stage 06: Differential
 
-Status: PARTLY IMPLEMENTED (inventory diff vs previous run is in app/)
+Status: PARTLY IMPLEMENTED (inventory diff vs previous run, plus a saved watch snapshot of hardening checks and home-LAN devices)
 
 Purpose: Compare against the previous baseline so drift and new devices are noticed.
 

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "reviewed": "2026-12-23",
+  "note": "Windows defaults used only as a fallback when no original value was saved.",
+  "values": {
+    "windows.firewall.enabled": 1,
+    "windows.uac.enabled": 1,
+    "windows.smb1.disabled": 0,
+    "windows.autorun.disabled": 145,
+    "windows.autologon.disabled": "0",
+    "windows.llmnr.disabled": 1,
+    "windows.rdp.nla": 1,
+    "windows.always_install_elevated.off": 0
+  }
+}
