@@ -197,13 +197,23 @@ def reverse_dns(ip: str, timeout: float = DNS_TIMEOUT_S) -> str | None:
     return box[0]
 
 
-def _udp_collect(payload: bytes, dest: tuple[str, int], timeout: float, bind_port: int = 0) -> list[tuple[str, bytes]]:
+def _udp_collect(payload: bytes, dest: tuple[str, int], timeout: float, bind_port: int = 0, bind_ip: str | None = None) -> list[tuple[str, bytes]]:
     replies = []
+    if not bind_ip:
+        return replies
+    try:
+        bind_ip = require_rfc1918_ip(bind_ip)
+    except ScopeError:
+        return replies
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.settimeout(timeout)
-        sock.bind(("", bind_port))
+        sock.bind((bind_ip, bind_port))
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(bind_ip))
+        except OSError:
+            pass
         try:
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
         except OSError:
@@ -225,7 +235,7 @@ def _udp_collect(payload: bytes, dest: tuple[str, int], timeout: float, bind_por
     return replies
 
 
-def ssdp_hints(timeout: float = HINT_TIMEOUT_S) -> dict[str, str]:
+def ssdp_hints(timeout: float = HINT_TIMEOUT_S, bind_ip: str | None = None) -> dict[str, str]:
     """Lightweight SSDP M-SEARCH. Read-only multicast on the LAN."""
     payload = (
         "M-SEARCH * HTTP/1.1\r\n"
@@ -236,7 +246,7 @@ def ssdp_hints(timeout: float = HINT_TIMEOUT_S) -> dict[str, str]:
         "\r\n"
     ).encode("ascii")
     out = {}
-    for ip, data in _udp_collect(payload, ("239.255.255.250", 1900), timeout):
+    for ip, data in _udp_collect(payload, ("239.255.255.250", 1900), timeout, bind_ip=bind_ip):
         try:
             require_rfc1918_ip(ip)
         except ScopeError:
@@ -251,13 +261,13 @@ def ssdp_hints(timeout: float = HINT_TIMEOUT_S) -> dict[str, str]:
     return out
 
 
-def mdns_hints(timeout: float = HINT_TIMEOUT_S) -> dict[str, str]:
+def mdns_hints(timeout: float = HINT_TIMEOUT_S, bind_ip: str | None = None) -> dict[str, str]:
     """Tiny mDNS PTR query for _services._dns-sd._udp.local. Best-effort only."""
     # Query for _services._dns-sd._udp.local PTR
     qname = b"\x09_services\x07_dns-sd\x04_udp\x05local\x00"
     packet = b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" + qname + b"\x00\x0c\x00\x01"
     out = {}
-    for ip, _data in _udp_collect(packet, ("224.0.0.251", 5353), timeout):
+    for ip, _data in _udp_collect(packet, ("224.0.0.251", 5353), timeout, bind_ip=bind_ip):
         try:
             require_rfc1918_ip(ip)
         except ScopeError:
@@ -341,7 +351,7 @@ def discover(net, *, arp_rows=None, local_ips=None, cancel=None, progress=None, 
     """Find live devices on the locked RFC1918 home subnet."""
     net = require_rfc1918_net(net)
     local_ips = list(local_ips or [])
-    local_ip = next((ip for ip in local_ips if ipaddress.ip_address(ip) in net), None)
+    local_ip = next((ip for ip in local_ips if _ip_in_net(ip, net)), None)
     scan_net = capped_discovery_net(net, local_ip)
     targets = [ip for ip in hosts_in(scan_net) if ipaddress.ip_address(ip) in net]
     if _cancelled(cancel):
@@ -383,11 +393,11 @@ def discover(net, *, arp_rows=None, local_ips=None, cancel=None, progress=None, 
     hint_names = {}
     if hints and not _cancelled(cancel):
         try:
-            hint_names.update(ssdp_hints())
+            hint_names.update(ssdp_hints(bind_ip=local_ip))
         except Exception:
             pass
         try:
-            hint_names.update({k: v for k, v in mdns_hints().items() if k not in hint_names})
+            hint_names.update({k: v for k, v in mdns_hints(bind_ip=local_ip).items() if k not in hint_names})
         except Exception:
             pass
         try:
@@ -435,9 +445,28 @@ def _tcp_ping(ips, cancel=None, progress=None) -> list[str]:
     return live
 
 
+def _ip_in_net(ip, net) -> bool:
+    try:
+        return ipaddress.ip_address(str(ip).strip()) in net
+    except (ValueError, TypeError):
+        return False
+
+
+def _require_connect_target(ip, allow_loopback: bool = False) -> str:
+    """Validate a connect target. Malformed input is always a ScopeError."""
+    try:
+        addr = ipaddress.ip_address(str(ip).strip())
+    except (ValueError, TypeError):
+        raise ScopeError(f"Target '{ip}' is not an IP address.") from None
+    if allow_loopback:
+        if addr.is_loopback or (addr.version == 4 and any(addr in block for block in RFC1918)):
+            return str(addr)
+        raise ScopeError(f"Target {addr} is not allowed.")
+    return require_rfc1918_ip(ip)
+
+
 def _tcp_connect_sync(ip: str, port: int, timeout: float, allow_loopback: bool = False) -> bool:
-    if not allow_loopback:
-        require_rfc1918_ip(ip)
+    ip = _require_connect_target(ip, allow_loopback=allow_loopback)
     try:
         with socket.create_connection((ip, int(port)), timeout=timeout):
             return True
@@ -447,12 +476,7 @@ def _tcp_connect_sync(ip: str, port: int, timeout: float, allow_loopback: bool =
 
 async def tcp_connect(ip: str, port: int, timeout: float = CONNECT_TIMEOUT_S, allow_loopback: bool = False) -> bool:
     """Async TCP connect. Production callers keep allow_loopback=False so only RFC1918 is touched."""
-    if allow_loopback:
-        addr = ipaddress.ip_address(ip)
-        if not (addr.is_loopback or any(addr in block for block in RFC1918)):
-            raise ScopeError(f"Target {addr} is not allowed.")
-    else:
-        require_rfc1918_ip(ip)
+    ip = _require_connect_target(ip, allow_loopback=allow_loopback)
     try:
         conn = asyncio.open_connection(ip, int(port))
         reader, writer = await asyncio.wait_for(conn, timeout=timeout)
@@ -468,12 +492,7 @@ async def tcp_connect(ip: str, port: int, timeout: float = CONNECT_TIMEOUT_S, al
 
 async def grab_banner(ip: str, port: int, timeout: float = BANNER_TIMEOUT_S, allow_loopback: bool = False) -> str | None:
     """Read a short banner after connect. Never sends credentials."""
-    if allow_loopback:
-        addr = ipaddress.ip_address(ip)
-        if not (addr.is_loopback or any(addr in block for block in RFC1918)):
-            raise ScopeError(f"Target {addr} is not allowed.")
-    else:
-        require_rfc1918_ip(ip)
+    ip = _require_connect_target(ip, allow_loopback=allow_loopback)
     writer = None
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(ip, int(port)), timeout=CONNECT_TIMEOUT_S)
@@ -533,6 +552,8 @@ async def _scan_ports_async(hosts, ports, cancel=None, progress=None, allow_loop
                 raise ScanCancelled()
             done_now, pending = await asyncio.wait(pending, timeout=0.1)
             for task in done_now:
+                if task.cancelled():
+                    raise ScanCancelled()
                 exc = task.exception()
                 if exc:
                     raise exc
@@ -541,7 +562,13 @@ async def _scan_ports_async(hosts, ports, cancel=None, progress=None, allow_loop
             task.cancel()
         raise
     except asyncio.CancelledError:
+        for task in tasks:
+            task.cancel()
         raise ScanCancelled() from None
+    except Exception:
+        for task in tasks:
+            task.cancel()
+        raise
     out = []
     for ip in hosts:
         out.append({"ip": ip, "mac": None, "vendor": None, "hostname": None, "state": "up",
@@ -555,7 +582,22 @@ def scan_ports(net, hosts, ports=HOME_PORTS, cancel=None, progress=None, allow_l
         net = require_rfc1918_net(net)
         hosts = require_targets(net, hosts)
     else:
-        hosts = [str(h) for h in hosts]
+        locked = None
+        if net is not None:
+            locked = require_rfc1918_net(net)
+        cleaned = []
+        for raw in hosts:
+            try:
+                addr = ipaddress.ip_address(str(raw).strip())
+            except (ValueError, TypeError):
+                raise ScopeError(f"Target '{raw}' is not an IP address.") from None
+            if addr.is_loopback:
+                cleaned.append(str(addr))
+                continue
+            if locked is None:
+                raise ScopeError(f"Target {addr} is outside the locked home network.")
+            cleaned.extend(require_targets(locked, [str(addr)]))
+        hosts = cleaned
     ports = [int(p) for p in ports]
     if any(p < 1 or p > 65535 for p in ports):
         raise ScopeError("Port numbers must be between 1 and 65535.")
